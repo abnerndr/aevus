@@ -13,6 +13,8 @@ npm run dev
 
 Abra http://localhost:3000. O painel inicial funciona sem variáveis de ambiente.
 
+O [guia do banco de dados](docs/banco-de-dados.md) descreve a configuração do PostgreSQL, as migrations e o seed.
+
 ## Estrutura
 
 | Pasta | Conteúdo |
@@ -23,6 +25,8 @@ Abra http://localhost:3000. O painel inicial funciona sem variáveis de ambiente
 | `src/components/ui/` | Componentes shadcn/ui com primitivas Radix, incluindo Form e Sonner. |
 | `src/components/providers.tsx` | Provedor do TanStack Query e ponto de montagem das notificações. |
 | `src/lib/` | Utilitários compartilhados e testes dos respectivos contratos. |
+| `src/db/` | Conexão PostgreSQL, schema Drizzle e comandos de banco. |
+| `drizzle/` | Migrations SQL versionadas, snapshots e histórico do Drizzle Kit. |
 | `docs/` | Guias de desenvolvimento e especificação do produto. |
 
 ## Verificação
