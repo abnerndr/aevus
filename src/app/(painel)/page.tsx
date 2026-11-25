@@ -60,7 +60,7 @@ export default function DashboardPage() {
           {shortcuts.map(({ href, title, description, icon: Icon }) => (
             <Card key={href} className="gap-0 p-0 transition-colors hover:bg-muted/50">
               <Link
-                className="flex h-full items-center gap-3 rounded-xl p-4 outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex h-full items-center gap-3 rounded-xl p-4 outline-none focus-visible:inset-ring-2 focus-visible:inset-ring-ring"
                 href={href}
               >
                 <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-accent text-accent-foreground">
