@@ -58,4 +58,4 @@ npm run typecheck
 npm run build
 ```
 
-O [guia da base do painel](docs/base-do-painel.md) descreve as rotas e o contrato das respostas JSON. O [guia de conta e preferências](docs/conta-e-preferencias.md) explica o cadastro, a configuração de sessão e os percentuais da loja.
+O [guia da base do painel](docs/base-do-painel.md) descreve as rotas e o contrato das respostas JSON. O [guia de conta e preferências](docs/conta-e-preferencias.md) explica o cadastro, a configuração de sessão e os percentuais da loja. O [guia de precificação](docs/precificacao.md) explica a simulação, as regras por canal e o contrato de cotações.
