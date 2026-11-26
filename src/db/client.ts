@@ -15,7 +15,7 @@ export function getDb(): Database {
       throw new Error("Configure DATABASE_URL para conectar ao PostgreSQL.");
     }
 
-    const pool = new Pool({ connectionString });
+    const pool = new Pool({ connectionString, connectionTimeoutMillis: 3_000 });
     pool.on("error", () => {
       console.error("Falha em uma conexão ociosa do PostgreSQL.");
     });

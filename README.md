@@ -4,16 +4,36 @@ Plataforma multicanal para gerenciar produtos, pedidos, notas fiscais e integra�
 
 ## Desenvolvimento local
 
-Use o Node.js 22.13 ou superior e o npm.
+### Aplicação e PostgreSQL no Docker
+
+Execute os comandos na raiz do repositório.
 
 ```bash
+cp .env.example .env
+docker compose up --build --wait
+```
+
+Abra http://localhost:3000. O app inicia em modo de desenvolvimento depois que o PostgreSQL 16 fica saudável e as migrations terminam. Com imagens e dependências em cache, a primeira tela deve abrir em menos de cinco minutos. O tempo de download inicial depende da conexão. Após editar o código, reconstrua a imagem com o mesmo comando ou execute o Next.js no host para acompanhar as mudanças.
+
+`docker compose ps -a` mostra `app` e `postgres` saudáveis e `migrate` encerrado com código zero. A rota `/api/health` também verifica a conexão com o banco. Para carregar os exemplos de taxas, execute `docker compose run --rm migrate npm run db:seed`. `docker compose down` encerra a pilha e mantém o volume do banco.
+
+As portas do host ficam em loopback. Em caso de conflito, ajuste `APP_PORT` ou `POSTGRES_PORT` em `.env`. Ajuste também `APP_URL` para a origem usada e a porta em `DATABASE_URL` se o Next.js rodar no host.
+
+### Next.js no host
+
+O projeto aceita as séries Node.js 22, a partir de 22.13, e 24. A validação foi feita com Node.js 24 LTS.
+
+```bash
+cp .env.example .env
+docker compose up -d --wait postgres
 npm ci
+npm run db:migrate
 npm run dev
 ```
 
-Abra http://localhost:3000. O painel inicial funciona sem variáveis de ambiente.
+O `DATABASE_URL` de `.env` aponta para a porta local do PostgreSQL. Se alterar a senha local do Compose, ajuste também essa URL. Gere `CREDENTIAL_ENCRYPTION_KEY` com `openssl rand -base64 32` ao configurar credenciais.
 
-O [guia do banco de dados](docs/banco-de-dados.md) descreve a configuração do PostgreSQL, as migrations e o seed.
+Consulte o [guia do banco de dados](docs/banco-de-dados.md) para migrations e seed. Use o [guia de deploy no Dokploy](docs/deploy-dokploy.md) para configurar o ambiente de produção.
 
 ## Estrutura
 

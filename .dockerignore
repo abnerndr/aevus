@@ -1,0 +1,13 @@
+**/node_modules
+**/.next
+.git
+.agents
+.codex
+.aws
+.superpowers
+coverage
+out
+*.tsbuildinfo
+*.log
+next-env.d.ts
+.env*

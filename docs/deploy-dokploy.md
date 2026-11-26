@@ -1,0 +1,41 @@
+# Deploy no Dokploy
+
+## Serviço e configuração
+
+1. No Dokploy, abra o projeto, crie um serviço **Compose** e escolha **Docker Compose** como tipo.
+2. Em **General**, selecione **GitHub** ou **Git**, conecte o repositório Aevus e informe a branch que contém a versão a publicar. Defina o **Compose Path** como `./docker-compose.dokploy.yml` e salve. [Exemplo oficial do Dokploy](https://docs.dokploy.com/docs/core/docker-compose/example)
+3. Em **Environment**, configure as variáveis abaixo. O Dokploy disponibiliza os valores para a interpolação no Compose e o arquivo repassa ao contêiner apenas as chaves usadas por cada serviço. [Configuração de ambiente no Dokploy](https://docs.dokploy.com/docs/core/docker-compose#environment)
+
+| Variável | Valor |
+| --- | --- |
+| `POSTGRES_PASSWORD` | Gere com `openssl rand -hex 32`. O Compose usa a senha para inicializar o banco `aevus` e montar a URL interna em `postgres:5432`. |
+| `APP_URL` | Origem canônica do app, por exemplo `https://aevus.seudominio.com.br`. Use o mesmo protocolo e host do domínio cadastrado. |
+| `CREDENTIAL_ENCRYPTION_KEY` | Gere uma vez com `openssl rand -base64 32`. Guarde essa chave junto ao plano de recuperação e preserve seu valor entre deploys. |
+| Variáveis de integração | Preencha as chaves do [modelo de ambiente](../.env.example) à medida que configurar os provedores. O valor inicial de `SHOPEE_API_BASE_URL` aponta para o sandbox. Use `FOCUS_NFE_ENVIRONMENT=homologacao` para testar a emissão fiscal. |
+
+Mantenha as implantações do mesmo ambiente no mesmo serviço Compose para preservar o volume nomeado `postgres_data`. Alterar `POSTGRES_PASSWORD` no Dokploy após inicializar o volume exige atualizar também a senha do usuário no PostgreSQL.
+
+## Domínio e HTTPS
+
+1. Aponte o registro DNS do domínio para o servidor Dokploy.
+2. Em **Domains**, selecione **Add Domain**. Informe o domínio e escolha serviço `app`, porta do contêiner `3000` e caminho `/`. Ative HTTPS com Let's Encrypt. [Domínios no Docker Compose](https://docs.dokploy.com/docs/core/docker-compose/domains)
+3. Abra **Preview Compose**. Confira se o Traefik recebeu as regras do domínio e se o serviço `app` ganhou a rede do proxy preservando `database` e `default`. Mantenha `postgres` e `migrate` somente na rede privada `database`. Para esse arranjo, use a configuração padrão do Dokploy com **Isolated Deployments** desativado. A rede interna do arquivo já isola o banco e a rede `default` permite a saída do app para as APIs dos provedores.
+4. Clique em **Deploy**. Abra o domínio em HTTPS e verifique `GET /api/health`. A rota retorna `200` quando o app consulta o banco e `503` quando ele fica indisponível. Confira também o redirecionamento HTTP para HTTPS e aplique o ajuste no Traefik se o servidor ainda aceitar acesso HTTP. [Guia de produção do Dokploy](https://docs.dokploy.com/docs/core/guides/production-hardening#5-traefik--networking)
+
+## Migrations e dados
+
+O serviço `migrate` espera o PostgreSQL ficar saudável e executa as migrations versionadas com `npm run db:migrate`. O Compose aguarda a saída bem-sucedida desse serviço antes de iniciar o app. A imagem da migration inclui `tsx`, e o app usa a imagem standalone do Next.js com usuário sem privilégios administrativos.
+
+Aplique novas migrations pelo mesmo serviço Dokploy e faça um backup lógico com `pg_dump` antes de alterar o schema em produção. Use o volume nomeado para persistência e siga as orientações de recuperação do Dokploy. Se o deploy falhar, confira os logs de `postgres` e `migrate`, corrija a causa e repita o deploy com o volume existente. [Guia de produção do Dokploy](https://docs.dokploy.com/docs/core/guides/production-hardening#6-database)
+
+O seed é opcional. Para carregar os quatro exemplos de taxas, use o comando abaixo na raiz do checkout, com as variáveis de produção e o nome do projeto Compose exibido pelo Dokploy.
+
+```bash
+docker compose -p NOME_DO_PROJETO -f docker-compose.dokploy.yml run --rm migrate npm run db:seed
+```
+
+O PostgreSQL tem armazenamento em volume e a aplicação escuta na porta interna `3000`. O Traefik recebe as conexões públicas em HTTP e HTTPS. Para verificar a configuração com Docker Compose fora do Dokploy, forneça os três valores obrigatórios em um arquivo de ambiente local e execute o comando abaixo.
+
+```bash
+docker compose --env-file .env.dokploy -f docker-compose.dokploy.yml config --quiet
+```
