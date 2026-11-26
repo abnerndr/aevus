@@ -50,11 +50,20 @@ export const sessions = pgTable(
   (table) => [index("sessions_owner_idx").on(table.ownerId)],
 );
 
-export const userPreferences = pgTable("user_preferences", {
-  ownerId: uuid("owner_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
-  theme: userTheme("theme").notNull().default("system"),
-  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
-});
+export const userPreferences = pgTable(
+  "user_preferences",
+  {
+    ownerId: uuid("owner_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+    theme: userTheme("theme").notNull().default("system"),
+    minimumMarginBps: integer("minimum_margin_bps").notNull().default(0),
+    defaultTaxRateBps: integer("default_tax_rate_bps").notNull().default(0),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    check("user_preferences_minimum_margin_range", sql`${table.minimumMarginBps} BETWEEN 0 AND 10000`),
+    check("user_preferences_default_tax_rate_range", sql`${table.defaultTaxRateBps} BETWEEN 0 AND 10000`),
+  ],
+);
 
 export const stores = pgTable(
   "stores",

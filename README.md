@@ -13,7 +13,7 @@ cp .env.example .env
 docker compose up --build --wait
 ```
 
-Abra http://localhost:3000. O app inicia em modo de desenvolvimento depois que o PostgreSQL 16 fica saudável e as migrations terminam. Com imagens e dependências em cache, a primeira tela deve abrir em menos de cinco minutos. O tempo de download inicial depende da conexão. Após editar o código, reconstrua a imagem com o mesmo comando ou execute o Next.js no host para acompanhar as mudanças.
+Abra http://localhost:3000 e selecione **Criar conta**. O app inicia em modo de desenvolvimento depois que o PostgreSQL 16 fica saudável e as migrations terminam. Com imagens e dependências em cache, a primeira tela deve abrir em menos de cinco minutos. O tempo de download inicial depende da conexão. Após editar o código, reconstrua a imagem com o mesmo comando ou execute o Next.js no host para acompanhar as mudanças.
 
 `docker compose ps -a` mostra `app` e `postgres` saudáveis e `migrate` encerrado com código zero. A rota `/api/health` também verifica a conexão com o banco. Para carregar os exemplos de taxas, execute `docker compose run --rm migrate npm run db:seed`. `docker compose down` encerra a pilha e mantém o volume do banco.
 
@@ -58,4 +58,4 @@ npm run typecheck
 npm run build
 ```
 
-O [guia da base do painel](docs/base-do-painel.md) descreve as rotas e o contrato das respostas JSON.
+O [guia da base do painel](docs/base-do-painel.md) descreve as rotas e o contrato das respostas JSON. O [guia de conta e preferências](docs/conta-e-preferencias.md) explica o cadastro, a configuração de sessão e os percentuais da loja.

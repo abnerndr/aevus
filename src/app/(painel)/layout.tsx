@@ -1,28 +1,18 @@
-import { Layers3 } from "lucide-react";
-import Link from "next/link";
+
 import type { ReactNode } from "react";
 
+import { LogoutButton } from "@/components/auth/logout-button";
+import { Brand } from "@/components/brand";
 import {
   MobileNavigation,
   PanelBreadcrumb,
   PanelNavigation,
 } from "@/components/panel/panel-navigation";
+import { requirePanelUser } from "@/lib/auth/session";
 
-function Brand() {
-  return (
-    <Link
-      className="inline-flex items-center gap-2.5 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring"
-      href="/"
-    >
-      <span className="grid size-9 place-items-center rounded-[10px] bg-primary text-primary-foreground">
-        <Layers3 aria-hidden="true" className="size-[19px]" />
-      </span>
-      <span className="text-[21px] font-bold tracking-tight">Aevus</span>
-    </Link>
-  );
-}
+export default async function PanelLayout({ children }: { children: ReactNode }) {
+  const user = await requirePanelUser();
 
-export default function PanelLayout({ children }: { children: ReactNode }) {
   return (
     <div className="min-h-screen md:grid md:grid-cols-[14.5rem_minmax(0,1fr)]">
       <a
@@ -43,7 +33,11 @@ export default function PanelLayout({ children }: { children: ReactNode }) {
             <Brand />
           </div>
           <PanelBreadcrumb />
-          <MobileNavigation />
+          <div className="flex min-w-0 items-center gap-2">
+            <span className="hidden max-w-48 truncate text-sm text-muted-foreground md:block">{user.name}</span>
+            <LogoutButton />
+            <MobileNavigation />
+          </div>
         </header>
         <main
           id="conteudo-principal"

@@ -1,17 +1,22 @@
-import { Settings } from "lucide-react";
+
 import type { Metadata } from "next";
 
-import { ModulePlaceholder } from "@/components/panel/module-placeholder";
+import { GeneralPreferences } from "@/components/panel/general-preferences";
+import { PageHeading } from "@/components/panel/page-heading";
+import { requirePanelUser } from "@/lib/auth/session";
 
 export const metadata: Metadata = { title: "Configurações" };
 
-export default function ConfiguracoesPage() {
+export default async function ConfiguracoesPage() {
+  await requirePanelUser();
+
   return (
-    <ModulePlaceholder
-      title="Configurações"
-      description="Gerencie os dados e as preferências da sua operação."
-      message="Os ajustes da conta e da empresa ficarão disponíveis aqui."
-      icon={Settings}
-    />
+    <div className="space-y-8">
+      <PageHeading
+        title="Configurações"
+        description="Gerencie as preferências usadas na sua operação."
+      />
+      <GeneralPreferences />
+    </div>
   );
 }
