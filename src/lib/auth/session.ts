@@ -17,6 +17,7 @@ export const sessionCookieName = "aevus_session";
 const sessionLifetimeSeconds = 7 * 24 * 60 * 60;
 const publicUserSelection = { id: users.id, name: users.name, email: users.email };
 export type SessionUser = Pick<typeof users.$inferSelect, keyof typeof publicUserSelection>;
+type CurrentSession = { id: string; user: SessionUser };
 
 function tokenHash(token?: string) {
   return token && /^[A-Za-z0-9_-]{43}$/.test(token)
@@ -75,17 +76,17 @@ export async function loginAccount(input: LoginInput, currentToken?: string) {
   return { user, session };
 }
 
-export async function findSessionUser(token?: string): Promise<SessionUser | null> {
+export async function findSession(token?: string): Promise<CurrentSession | null> {
   const hash = tokenHash(token);
   if (!hash) return null;
 
-  const [user] = await getDb().select(publicUserSelection)
+  const [session] = await getDb().select({ id: sessions.id, user: publicUserSelection })
     .from(sessions)
     .innerJoin(users, eq(users.id, sessions.ownerId))
     .where(and(eq(sessions.tokenHash, hash), gt(sessions.expiresAt, sql`now()`)))
     .limit(1);
 
-  return user ?? null;
+  return session ?? null;
 }
 
 export async function revokeSession(token?: string) {
@@ -99,15 +100,23 @@ export async function revokeSession(token?: string) {
   return session?.active ?? false;
 }
 
-export const getCurrentUser = cache(async () => {
+const getCurrentSession = cache(async () => {
   const cookieStore = await cookies();
-  return findSessionUser(cookieStore.get(sessionCookieName)?.value);
+  return findSession(cookieStore.get(sessionCookieName)?.value);
 });
 
+export async function getCurrentUser() {
+  return (await getCurrentSession())?.user ?? null;
+}
+
+export async function requirePanelSession() {
+  const session = await getCurrentSession();
+  if (!session) redirect("/login");
+  return session;
+}
+
 export async function requirePanelUser() {
-  const user = await getCurrentUser();
-  if (!user) redirect("/login");
-  return user;
+  return (await requirePanelSession()).user;
 }
 
 export function setSessionCookie(

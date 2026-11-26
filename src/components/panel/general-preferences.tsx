@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { ApiRequestError, apiRequestErrorMessage, requestApi } from "@/lib/api-request";
+import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import {
   generalPreferencesFormSchema,
   type GeneralPreferences as Preferences,
@@ -18,8 +19,20 @@ import {
 } from "@/schemas/general-preferences";
 
 const endpoint = "/api/configuracoes";
-const preferencesQueryKey = ["general-preferences"] as const;
 const percentageFormat = new Intl.NumberFormat("pt-BR", { maximumFractionDigits: 2 });
+
+function preferencesQueryKey(sessionId: string) {
+  return ["general-preferences", sessionId] as const;
+}
+
+function SessionChangedNotice({ error }: { error: ApiRequestError }) {
+  return (
+    <div className="space-y-3">
+      <p className="text-destructive" role="alert">{error.message}</p>
+      <Button onClick={() => window.location.reload()} variant="outline">Recarregar página</Button>
+    </div>
+  );
+}
 
 function toFormValues(preferences: Preferences): GeneralPreferencesFormInput {
   return {
@@ -28,8 +41,15 @@ function toFormValues(preferences: Preferences): GeneralPreferencesFormInput {
   };
 }
 
-function PreferencesForm({ preferences }: { preferences: Preferences }) {
+function PreferencesForm({
+  preferences,
+  sessionId,
+}: {
+  preferences: Preferences;
+  sessionId: string;
+}) {
   const queryClient = useQueryClient();
+  const queryKey = preferencesQueryKey(sessionId);
   const form = useForm<GeneralPreferencesFormInput, unknown, Preferences>({
     resolver: zodResolver(generalPreferencesFormSchema),
     defaultValues: toFormValues(preferences),
@@ -37,10 +57,14 @@ function PreferencesForm({ preferences }: { preferences: Preferences }) {
   });
   const save = useMutation({
     mutationFn: (data: Preferences) =>
-      requestApi<Preferences>(endpoint, { method: "PUT", body: JSON.stringify(data) }),
-    onMutate: () => queryClient.cancelQueries({ queryKey: preferencesQueryKey }),
+      requestApi<Preferences>(endpoint, {
+        method: "PUT",
+        headers: { [sessionIdentityHeader]: sessionId },
+        body: JSON.stringify(data),
+      }),
+    onMutate: () => queryClient.cancelQueries({ queryKey }),
     onSuccess: (saved) => {
-      queryClient.setQueryData(preferencesQueryKey, saved);
+      queryClient.setQueryData(queryKey, saved);
       form.reset(toFormValues(saved));
       toast.success("Preferências salvas.");
     },
@@ -54,6 +78,9 @@ function PreferencesForm({ preferences }: { preferences: Preferences }) {
     },
   });
   const error = form.formState.errors.root?.server?.message;
+  if (save.error instanceof ApiRequestError && save.error.status === 409) {
+    return <SessionChangedNotice error={save.error} />;
+  }
 
   return (
     <Form {...form}>
@@ -93,13 +120,16 @@ function PreferencesForm({ preferences }: { preferences: Preferences }) {
   );
 }
 
-export function GeneralPreferences() {
+export function GeneralPreferences({ sessionId }: { sessionId: string }) {
   const preferences = useQuery({
-    queryKey: preferencesQueryKey,
-    queryFn: ({ signal }) => requestApi<Preferences>(endpoint, { signal }),
-    retry: (count, error) => !(error instanceof ApiRequestError && error.status === 401) && count < 1,
+    queryKey: preferencesQueryKey(sessionId),
+    queryFn: ({ signal }) => requestApi<Preferences>(endpoint, {
+      signal,
+      headers: { [sessionIdentityHeader]: sessionId },
+    }),
+    retry: (count, error) => count < 1 && !(error instanceof ApiRequestError && error.status < 500),
   });
-  const signedOut = preferences.error instanceof ApiRequestError && preferences.error.status === 401;
+  const error = preferences.error instanceof ApiRequestError ? preferences.error : null;
 
   return (
     <Card className="max-w-2xl [--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]">
@@ -110,17 +140,19 @@ export function GeneralPreferences() {
       <CardContent>
         {preferences.isPending ? (
           <p className="text-muted-foreground" role="status">Carregando preferências…</p>
-        ) : signedOut || !preferences.data ? (
+        ) : error?.status === 409 ? (
+          <SessionChangedNotice error={error} />
+        ) : error?.status === 401 || !preferences.data ? (
           <div className="space-y-3">
             <p className="text-destructive" role="alert">{apiRequestErrorMessage(preferences.error)}</p>
-            {signedOut ? (
+            {error?.status === 401 ? (
               <Button asChild variant="outline"><Link href="/login">Entrar</Link></Button>
             ) : (
               <Button onClick={() => void preferences.refetch()} variant="outline">Tentar novamente</Button>
             )}
           </div>
         ) : (
-          <PreferencesForm preferences={preferences.data} />
+          <PreferencesForm key={sessionId} preferences={preferences.data} sessionId={sessionId} />
         )}
       </CardContent>
     </Card>

@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 
-import { generalPreferencesFormSchema } from "./general-preferences";
+import { generalPreferencesFormSchema, generalPreferencesSchema } from "./general-preferences";
 
 describe("general preferences percentage fields", () => {
   it("parses comma and point decimals to exact integer basis points", () => {
-    expect(generalPreferencesFormSchema.parse({
+    const payload = generalPreferencesFormSchema.parse({
       minimumMargin: " 10,25 ", defaultTaxRate: "0.29",
-    })).toEqual({ minimumMarginBps: 1025, defaultTaxRateBps: 29 });
+    });
+    expect(payload).toEqual({ minimumMarginBps: 1025, defaultTaxRateBps: 29 });
+    expect(generalPreferencesSchema.safeParse(payload).success).toBe(true);
   });
 
   it.each(["", " ", "-1", "100,01", "0,001", "1e2", "2,5%", "1,234.56"])(

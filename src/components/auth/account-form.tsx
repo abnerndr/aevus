@@ -11,6 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader } from "@/components/ui/
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { Input } from "@/components/ui/input";
 import { apiRequestErrorMessage, requestApi } from "@/lib/api-request";
+import { withSessionMutationLock } from "@/lib/auth/session-mutation";
 import { loginSchema, registrationSchema, type LoginInput, type RegistrationInput } from "@/schemas/auth";
 
 const loginFormSchema = loginSchema
@@ -27,7 +28,9 @@ export function AccountForm({ mode }: { mode: "login" | "cadastro" }) {
   });
   const { mutateAsync, reset } = useMutation({
     mutationFn: (data: LoginInput | RegistrationInput) =>
-      requestApi(`/api/auth/${mode}`, { method: "POST", body: JSON.stringify(data) }),
+      withSessionMutationLock(() =>
+        requestApi(`/api/auth/${mode}`, { method: "POST", body: JSON.stringify(data) }),
+      ),
     gcTime: 0,
   });
 

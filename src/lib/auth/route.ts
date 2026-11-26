@@ -5,7 +5,8 @@ import type { ZodType } from "zod";
 
 import { apiError } from "@/lib/api-response";
 
-import { findSessionUser, sessionCookieName, type SessionUser } from "./session";
+import { findSession, sessionCookieName, type SessionUser } from "./session";
+import { sessionIdentityHeader } from "./session-identity";
 
 export function unauthorizedResponse() {
   return apiError(
@@ -47,11 +48,29 @@ export async function handleCookieApi(request: NextRequest, action: () => Promis
 
 export function withSession(
   request: NextRequest,
-  action: (user: SessionUser) => Promise<NextResponse>,
+  action: (user: SessionUser, sessionId: string) => Promise<NextResponse>,
+  { requireSessionIdentity = false }: { requireSessionIdentity?: boolean } = {},
 ) {
   return handleCookieApi(request, async () => {
-    const user = await findSessionUser(request.cookies.get(sessionCookieName)?.value);
-    return user ? action(user) : unauthorizedResponse();
+    const session = await findSession(request.cookies.get(sessionCookieName)?.value);
+    if (!session) return unauthorizedResponse();
+
+    const expectedSessionId = request.headers.get(sessionIdentityHeader);
+    if (requireSessionIdentity && !expectedSessionId) {
+      return apiError(
+        { code: "SESSAO_NAO_INFORMADA", message: "Recarregue a página para identificar a sessão." },
+        { status: 428 },
+      );
+    }
+
+    if (expectedSessionId !== null && session.id !== expectedSessionId) {
+      return apiError(
+        { code: "SESSAO_ALTERADA", message: "Sua sessão mudou. Recarregue a página para continuar." },
+        { status: 409 },
+      );
+    }
+
+    return action(session.user, session.id);
   });
 }
 

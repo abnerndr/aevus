@@ -8,10 +8,10 @@ import {
   PanelBreadcrumb,
   PanelNavigation,
 } from "@/components/panel/panel-navigation";
-import { requirePanelUser } from "@/lib/auth/session";
+import { requirePanelSession } from "@/lib/auth/session";
 
 export default async function PanelLayout({ children }: { children: ReactNode }) {
-  const user = await requirePanelUser();
+  const { id: sessionId, user } = await requirePanelSession();
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[14.5rem_minmax(0,1fr)]">
@@ -35,7 +35,7 @@ export default async function PanelLayout({ children }: { children: ReactNode })
           <PanelBreadcrumb />
           <div className="flex min-w-0 items-center gap-2">
             <span className="hidden max-w-48 truncate text-sm text-muted-foreground md:block">{user.name}</span>
-            <LogoutButton />
+            <LogoutButton sessionId={sessionId} />
             <MobileNavigation />
           </div>
         </header>

@@ -22,10 +22,12 @@ const percentageField = z.string()
 export const generalPreferencesFormSchema = z.object({
   minimumMargin: percentageField,
   defaultTaxRate: percentageField,
-}).transform(({ minimumMargin, defaultTaxRate }) => ({
-  minimumMarginBps: minimumMargin,
-  defaultTaxRateBps: defaultTaxRate,
-}));
+})
+  .transform(({ minimumMargin, defaultTaxRate }) => ({
+    minimumMarginBps: minimumMargin,
+    defaultTaxRateBps: defaultTaxRate,
+  }))
+  .pipe(generalPreferencesSchema);
 
 export type GeneralPreferences = z.infer<typeof generalPreferencesSchema>;
 export type GeneralPreferencesFormInput = z.input<typeof generalPreferencesFormSchema>;

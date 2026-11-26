@@ -17,17 +17,19 @@ const accountEmailSuffix = `@${randomUUID()}.example.test`;
 
 function request(
   path: string,
-  { method = "GET", body, cookie, origin = appUrl }: {
+  { method = "GET", body, cookie, origin = appUrl, sessionId }: {
     method?: string;
     body?: object;
     cookie?: string;
     origin?: string | null;
+    sessionId?: string;
   } = {},
 ) {
   const headers = new Headers();
   if (origin !== null) headers.set("origin", origin);
   if (body) headers.set("content-type", "application/json");
   if (cookie) headers.set("cookie", cookie);
+  if (sessionId) headers.set("x-aevus-session-id", sessionId);
   return new NextRequest(appUrl + "/api/" + path, {
     method,
     headers,
@@ -45,7 +47,11 @@ async function createAccount(input = account()) {
   const { data: user } = await response.json();
   const cookie = response.headers.get("set-cookie")?.split(";")[0];
   expect(cookie).toMatch(/^aevus_session=[A-Za-z0-9_-]{43}$/);
-  return { user, cookie: cookie! };
+  const session = await getDb().$client.query<{ id: string }>(
+    "SELECT id FROM sessions WHERE token_hash = $1",
+    [tokenHash(cookie!)],
+  );
+  return { user, cookie: cookie!, sessionId: session.rows[0].id };
 }
 
 function tokenHash(cookie: string) {
@@ -233,6 +239,26 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
     expect((await getSettings(request("configuracoes", { cookie: anotherCookie }))).status).toBe(200);
   });
 
+  it("does not expire a newer cookie when an old logout arrives", async () => {
+    const a = await createAccount();
+    const b = await createAccount();
+    const stale = await logout(request("auth/logout", {
+      method: "POST", cookie: b.cookie, sessionId: a.sessionId,
+    }));
+    expect(stale.status).toBe(409);
+    expect(stale.headers.get("set-cookie")).toBeNull();
+    expect((await getSettings(request("configuracoes", { cookie: b.cookie }))).status).toBe(200);
+  });
+
+  it("does not send a cookie expiration when the presented session is already revoked", async () => {
+    const { cookie, sessionId } = await createAccount();
+    const first = await logout(request("auth/logout", { method: "POST", cookie, sessionId }));
+    const repeated = await logout(request("auth/logout", { method: "POST", cookie, sessionId }));
+    expect(first.status).toBe(200);
+    expect(repeated.status).toBe(401);
+    expect(repeated.headers.get("set-cookie")).toBeNull();
+  });
+
   it("clears the cookie and revokes the server session on logout", async () => {
     const { cookie } = await createAccount();
     const response = await logout(request("auth/logout", { method: "POST", cookie }));
@@ -243,6 +269,32 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
     expect(result.rowCount).toBe(0);
   });
 
+  it("rejects reads and writes bound to a different session than the cookie", async () => {
+    const a = await createAccount();
+    const b = await createAccount();
+    const stale = { cookie: b.cookie, sessionId: a.sessionId };
+    const read = await getSettings(request("configuracoes", stale));
+    const write = await putSettings(request("configuracoes", {
+      ...stale, method: "PUT", body: { minimumMarginBps: 9000, defaultTaxRateBps: 8000 },
+    }));
+    expect(read.status).toBe(409);
+    expect(write.status).toBe(409);
+    expect(await write.json()).toMatchObject({ success: false, error: { code: "SESSAO_ALTERADA" } });
+    const otherRead = await getSettings(request("configuracoes", { cookie: b.cookie, sessionId: b.sessionId }));
+    expect(otherRead.headers.get("x-aevus-session-id")).toBe(b.sessionId);
+    expect(await otherRead.json()).toEqual({
+      success: true, data: { minimumMarginBps: 0, defaultTaxRateBps: 0 },
+    });
+  });
+
+  it("requires the form's session identity for preference writes", async () => {
+    const { cookie } = await createAccount();
+    const response = await putSettings(request("configuracoes", {
+      method: "PUT", cookie, body: { minimumMarginBps: 1025, defaultTaxRateBps: 650 },
+    }));
+    expect(response.status).toBe(428);
+  });
+
   it("isolates preferences by session owner and rejects attempts to supply a different owner", async () => {
     const a = await createAccount();
     const b = await createAccount();
@@ -250,11 +302,11 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
     await getDb().$client.query("INSERT INTO user_preferences (owner_id, theme) VALUES ($1, 'dark')", [a.user.id]);
 
     const invalidUpdate = await putSettings(request("configuracoes", {
-      method: "PUT", cookie: a.cookie, body: { ...body, ownerId: b.user.id },
+      method: "PUT", cookie: a.cookie, sessionId: a.sessionId, body: { ...body, ownerId: b.user.id },
     }));
     expect(invalidUpdate.status).toBe(400);
     const update = await putSettings(request("configuracoes", {
-      method: "PUT", cookie: a.cookie, body,
+      method: "PUT", cookie: a.cookie, sessionId: a.sessionId, body,
     }));
     expect(update.status).toBe(200);
     expect(update.headers.get("cache-control")).toBe("no-store");
@@ -271,15 +323,15 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
   });
 
   it("rejects invalid basis points and accepts rates at their boundaries", async () => {
-    const { cookie } = await createAccount();
+    const { cookie, sessionId } = await createAccount();
     for (const rate of [-1, 10001, 12.5, "100", null]) {
       const invalid = await putSettings(request("configuracoes", {
-        method: "PUT", cookie, body: { minimumMarginBps: rate, defaultTaxRateBps: 0 },
+        method: "PUT", cookie, sessionId, body: { minimumMarginBps: rate, defaultTaxRateBps: 0 },
       }));
       expect(invalid.status).toBe(400);
     }
     const valid = await putSettings(request("configuracoes", {
-      method: "PUT", cookie, body: { minimumMarginBps: 0, defaultTaxRateBps: 10000 },
+      method: "PUT", cookie, sessionId, body: { minimumMarginBps: 0, defaultTaxRateBps: 10000 },
     }));
     expect(valid.status).toBe(200);
   });
