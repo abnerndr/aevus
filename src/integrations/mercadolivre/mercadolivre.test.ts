@@ -1,5 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
+vi.mock("server-only", () => ({}));
+
 import { createMercadoLivreAdapter } from "./adapter";
 import { createMercadoLivreClient } from "./client";
 import type { MercadoLivreConfig } from "./config";
@@ -10,9 +12,14 @@ import {
   normalizeNfeAccessKey,
 } from "./invoice-xml";
 import {
+  missingRequiredAttributes,
+  normalizeCategoryAttributes,
+} from "./category-attributes";
+import {
   normalizeMercadoLivreOrder,
   parseOrdersNotificationResource,
 } from "./normalize-order";
+import { processMercadoLivreNotification } from "./webhook";
 
 const config: MercadoLivreConfig = {
   appId: "app-123",
@@ -24,11 +31,23 @@ const config: MercadoLivreConfig = {
   allowInvoiceUpload: true,
 };
 
-function jsonResponse(status: number, body: unknown): MlHttpResponse {
+function jsonResponse(
+  status: number,
+  body: unknown,
+  headerMap: Record<string, string> = {},
+): MlHttpResponse {
   const text = typeof body === "string" ? body : JSON.stringify(body);
   return {
     status,
-    headers: { get: () => null },
+    headers: {
+      get(name: string) {
+        const target = name.toLowerCase();
+        for (const [key, value] of Object.entries(headerMap)) {
+          if (key.toLowerCase() === target) return value;
+        }
+        return null;
+      },
+    },
     text: async () => text,
     json: async () => (typeof body === "string" ? JSON.parse(body) : body),
   };
@@ -115,6 +134,11 @@ describe("Mercado Livre HTTP contracts", () => {
           tags: ["warehouse_management", "multiwarehouse"],
         });
       }
+      if (request.url.includes("/categories/MLB1/attributes")) {
+        return jsonResponse(200, [
+          { id: "BRAND", name: "Marca", tags: { required: true }, value_type: "string" },
+        ]);
+      }
       if (request.url.endsWith("/items/multiwarehouse")) {
         bodies.push(JSON.parse(String(request.body)));
         return jsonResponse(200, { id: "MLB999", user_product_id: "UP1", permalink: "https://x" });
@@ -133,6 +157,7 @@ describe("Mercado Livre HTTP contracts", () => {
         images: ["https://cdn.example.test/a.jpg"],
         categoryId: "MLB1",
         listingType: "classic",
+        attributes: { BRAND: "Acme" },
         publicationMetadata: { warehouseStoreId: "store-1" },
       },
     });
@@ -172,6 +197,78 @@ describe("Mercado Livre HTTP contracts", () => {
 
     expect(result.ok).toBe(true);
     expect(calls.some((call) => call.method === "PUT")).toBe(true);
+  });
+
+  it("syncStock uses header-only x-version on PUT (not hardcoded 1)", async () => {
+    const calls: MlHttpRequest[] = [];
+    const transport = mockTransport((request) => {
+      calls.push(request);
+      if (request.url.includes("/stock") && request.method === "GET") {
+        // Live API: version only on response header — empty body must not force "1".
+        return jsonResponse(200, {}, { "X-Version": "99" });
+      }
+      if (request.method === "PUT" && request.url.includes("seller_warehouse")) {
+        return jsonResponse(200, { ok: true });
+      }
+      throw new Error(request.url);
+    });
+
+    const adapter = createMercadoLivreAdapter({ transport, config });
+    const result = await adapter.syncStock({
+      accessToken: "token",
+      externalItemId: "MLB1",
+      quantity: 4,
+      publicationMetadata: {
+        warehouseManagement: true,
+        userProductId: "UP9",
+        warehouseStoreId: "S1",
+      },
+    });
+
+    expect(result.ok).toBe(true);
+    const put = calls.find((call) => call.method === "PUT");
+    expect(put?.headers?.["x-version"]).toBe("99");
+    expect(put?.headers?.["x-version"]).not.toBe("1");
+  });
+
+  it("requests category attributes and rejects publish when required ones are missing", async () => {
+    const attributeUrls: string[] = [];
+    const transport = mockTransport((request) => {
+      if (request.url.endsWith("/users/me")) {
+        return jsonResponse(200, { id: 1, nickname: "Seller", tags: [] });
+      }
+      if (request.url.includes("/categories/") && request.url.includes("/attributes")) {
+        attributeUrls.push(request.url);
+        return jsonResponse(200, [
+          { id: "BRAND", name: "Marca", tags: { required: true }, value_type: "string" },
+          { id: "COLOR", name: "Cor", tags: { required: false }, value_type: "string" },
+        ]);
+      }
+      throw new Error(`unexpected ${request.url}`);
+    });
+
+    const adapter = createMercadoLivreAdapter({ transport, config });
+    const result = await adapter.publishProduct({
+      accessToken: "token",
+      product: {
+        sku: "SKU2",
+        title: "Sem marca",
+        salePriceCents: 1000,
+        stock: 1,
+        images: ["https://cdn.example.test/b.jpg"],
+        categoryId: "MLB55",
+        listingType: "classic",
+        attributes: { COLOR: "Azul" },
+      },
+    });
+
+    expect(attributeUrls.some((url) => url.includes("/categories/MLB55/attributes"))).toBe(true);
+    expect(result).toMatchObject({
+      ok: false,
+      code: "ML_ATRIBUTOS_OBRIGATORIOS",
+    });
+    if (result.ok) return;
+    expect(result.message).toMatch(/Marca/);
   });
 
   it("rejects homologation XML and requires allow flag for invoice upload", async () => {
@@ -303,6 +400,72 @@ describe("createMercadoLivreAdapter availability", () => {
     });
     expect(adapter.available).toBe(true);
     expect(adapter.channel).toBe("mercado_livre");
+  });
+});
+
+describe("category attributes seller helpers", () => {
+  it("normalizes Portuguese labels and reports missing required fields", () => {
+    const fields = normalizeCategoryAttributes([
+      { id: "BRAND", name: "Marca", tags: { required: true }, value_type: "string" },
+      {
+        id: "SIZE",
+        name: "Tamanho",
+        tags: { catalog_required: true },
+        value_type: "list",
+        values: [{ id: "S", name: "Pequeno" }],
+      },
+      { id: "COLOR", name: "Cor", tags: {}, value_type: "string" },
+    ]);
+    expect(fields.filter((field) => field.required).map((field) => field.label)).toEqual([
+      "Marca",
+      "Tamanho",
+    ]);
+    expect(missingRequiredAttributes(fields, { BRAND: "Acme" }).map((field) => field.id)).toEqual([
+      "SIZE",
+    ]);
+  });
+});
+
+describe("webhook application_id verification", () => {
+  it("rejects missing and mismatched application_id when ML_APP_ID is configured", async () => {
+    vi.stubEnv("ML_APP_ID", "app-123");
+    vi.stubEnv("ML_CLIENT_SECRET", "secret-xyz");
+    vi.stubEnv("APP_URL", "https://app.example.test");
+
+    const missing = await processMercadoLivreNotification({
+      topic: "orders_v2",
+      resource: "/orders/1",
+      user_id: 99,
+    });
+    expect(missing).toMatchObject({ ok: false, code: "ML_APP_AUSENTE", httpStatus: 400 });
+
+    const mismatched = await processMercadoLivreNotification({
+      topic: "orders_v2",
+      resource: "/orders/1",
+      user_id: 99,
+      application_id: "other-app",
+    });
+    expect(mismatched).toMatchObject({ ok: false, code: "ML_APP_DIVERGENTE", httpStatus: 403 });
+
+    vi.unstubAllEnvs();
+  });
+
+  it("fails closed when Mercado Livre app id is not configured", async () => {
+    vi.stubEnv("ML_APP_ID", "");
+    vi.stubEnv("ML_CLIENT_SECRET", "");
+    vi.stubEnv("APP_URL", "https://app.example.test");
+
+    const result = await processMercadoLivreNotification({
+      topic: "orders_v2",
+      resource: "/orders/1",
+      user_id: 99,
+      application_id: "app-123",
+    });
+    expect(result).toMatchObject({ ok: false, code: "ML_NAO_CONFIGURADO", httpStatus: 503 });
+    if (result.ok) return;
+    expect(result.message).toMatch(/ML_APP_ID|CLIENT_SECRET|Configure/i);
+
+    vi.unstubAllEnvs();
   });
 });
 

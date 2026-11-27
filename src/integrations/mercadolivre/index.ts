@@ -18,3 +18,8 @@ export {
   isAuthorizedNfeProcXml,
   normalizeNfeAccessKey,
 } from "./invoice-xml";
+export {
+  missingRequiredAttributes,
+  normalizeCategoryAttributes,
+} from "./category-attributes";
+export type { SellerAttributeField } from "./category-attributes";

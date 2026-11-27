@@ -57,9 +57,18 @@ export async function processMercadoLivreNotification(
 
   const applicationId =
     notification.application_id !== undefined && notification.application_id !== null
-      ? String(notification.application_id)
+      ? String(notification.application_id).trim()
       : "";
-  if (applicationId && applicationId !== config.appId) {
+  if (!applicationId) {
+    return {
+      ok: false,
+      code: "ML_APP_AUSENTE",
+      message:
+        "Notificação sem application_id. Com ML_APP_ID configurado, o webhook exige o identificador do aplicativo.",
+      httpStatus: 400,
+    };
+  }
+  if (applicationId !== config.appId) {
     return {
       ok: false,
       code: "ML_APP_DIVERGENTE",

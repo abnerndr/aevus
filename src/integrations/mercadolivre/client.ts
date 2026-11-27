@@ -9,7 +9,12 @@ export type MlApiError = {
   body?: unknown;
 };
 
-export type MlApiSuccess<T> = { ok: true; data: T; status: number };
+export type MlApiSuccess<T> = {
+  ok: true;
+  data: T;
+  status: number;
+  headers: { get(name: string): string | null };
+};
 
 export type MlApiResult<T> = MlApiSuccess<T> | MlApiError;
 
@@ -107,7 +112,12 @@ export function createMercadoLivreClient(input: {
         };
       }
 
-      return { ok: true, data: parsed as T, status: response.status };
+      return {
+        ok: true,
+        data: parsed as T,
+        status: response.status,
+        headers: response.headers,
+      };
     } catch {
       return {
         ok: false,

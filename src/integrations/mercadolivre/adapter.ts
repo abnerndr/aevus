@@ -19,6 +19,10 @@ import type {
   UploadInvoiceInput,
   UploadInvoiceResult,
 } from "../types";
+import {
+  missingRequiredAttributes,
+  normalizeCategoryAttributes,
+} from "./category-attributes";
 import { createMercadoLivreClient, type MercadoLivreClient } from "./client";
 import { getMercadoLivreConfig, type MercadoLivreConfig } from "./config";
 import { defaultMlTransport, type MlHttpTransport } from "./http";
@@ -330,6 +334,32 @@ export function createMercadoLivreAdapter(options?: {
           ? input.product.publicationMetadata.externalItemId
           : undefined;
 
+      // New listings must load category attributes and fill required ones (seller-friendly UX).
+      if (!existingId) {
+        const categoryAttributes = await client.getCategoryAttributes(
+          input.accessToken,
+          input.product.categoryId.trim(),
+        );
+        if (!categoryAttributes.ok) {
+          return {
+            ok: false,
+            code: categoryAttributes.code,
+            message: categoryAttributes.message,
+          };
+        }
+        const fields = normalizeCategoryAttributes(categoryAttributes.data);
+        const missing = missingRequiredAttributes(fields, input.product.attributes);
+        if (missing.length > 0) {
+          return {
+            ok: false,
+            code: "ML_ATRIBUTOS_OBRIGATORIOS",
+            message: `Preencha os atributos obrigatórios da categoria: ${missing
+              .map((field) => field.label)
+              .join(", ")}.`,
+          };
+        }
+      }
+
       if (existingId) {
         const updatePayload = buildItemPayload(input.product, {
           tags,
@@ -456,11 +486,14 @@ export function createMercadoLivreAdapter(options?: {
 
         const stock = await client.getUserProductStock(input.accessToken, userProductId);
         if (!stock.ok) return { ok: false, code: stock.code, message: stock.message };
-        // x-version may come from response headers in live API; fixtures can put version in body.
-        const version =
-          (typeof stock.data.version === "string" && stock.data.version)
-          || (typeof stock.data.x_version === "string" && stock.data.x_version)
-          || "1";
+        // Live multiwarehouse GET returns x-version on the response header (case-insensitive).
+        // Body version/x_version remains a fixture/fallback; never invent a stale "1" when header exists.
+        const headerVersion = stock.headers.get("x-version")?.trim() || "";
+        const bodyVersion =
+          (typeof stock.data.version === "string" && stock.data.version.trim())
+          || (typeof stock.data.x_version === "string" && stock.data.x_version.trim())
+          || "";
+        const version = headerVersion || bodyVersion || "1";
 
         const updated = await client.updateUserProductStock({
           accessToken: input.accessToken,
