@@ -143,14 +143,40 @@ describe("calculatePricing", () => {
   const quoted = {
     ...mercadoLivre,
     context: quotedContext,
-    quote: { context: quotedContext, salePriceCents: 10_000, marketplaceFeeCents: 1234, fixedFeeCents: 234, commissionBps: 1000 },
+    quote: { context: quotedContext, salePriceCents: 10_000, marketplaceFeeCents: 1234, fixedFeeCents: 234 },
   };
 
-  it("charges the exact API fee, which already contains the quoted fixed fee", () => {
+  it("derives the commission split only when the quote omits its commission rate", () => {
     expect(calculatePricing(quoted)).toMatchObject({
-      ok: true, commissionBps: 1000, commissionCents: 1000, fixedFeeCents: 234, marketplaceFeeCents: 1234,
+      ok: true, commissionBps: null, commissionCents: 1000, fixedFeeCents: 234, marketplaceFeeCents: 1234,
       shippingEstimateCents: 1000, taxEstimateCents: 650, proceedsCents: 7116, netProfitCents: 3116,
       marketplaceFeeSource: { kind: "api" }, shippingSource: { kind: "custom", ruleId: rule.id },
+    });
+  });
+
+  it("treats an explicitly null quoted commission rate as unknown", () => {
+    expect(calculatePricing({
+      ...quoted,
+      quote: { ...quoted.quote, commissionBps: null },
+    })).toMatchObject({
+      ok: true,
+      commissionBps: null,
+      commissionCents: 1000,
+      fixedFeeCents: 234,
+      marketplaceFeeCents: 1234,
+    });
+  });
+
+  it("does not derive a commission that contradicts the quoted commission rate", () => {
+    expect(calculatePricing({
+      ...quoted,
+      quote: { ...quoted.quote, commissionBps: 1300 },
+    })).toMatchObject({
+      ok: true,
+      commissionBps: 1300,
+      commissionCents: null,
+      fixedFeeCents: 234,
+      marketplaceFeeCents: 1234,
     });
   });
 
@@ -260,6 +286,22 @@ describe("suggestPrice", () => {
   it("reports a reverse model with a nonpositive rate denominator", () => {
     expect(suggestPrice({ ...mercadoLivre, minimumMarginBps: 8050 })).toMatchObject({
       ok: false, code: "PRECO_SUGERIDO_INVIAVEL",
+    });
+  });
+
+  it("suggests one cent for a 100% margin when there are no costs or fees", () => {
+    expect(suggestPrice({
+      ...mercadoLivre,
+      costPriceCents: 0,
+      taxRateBps: 0,
+      minimumMarginBps: 10_000,
+      rule: { ...rule, commissionBps: 0, fixedFeeCents: 0, shippingEstimateCents: 0 },
+    })).toMatchObject({
+      ok: true,
+      salePriceCents: 1,
+      netProfitCents: 1,
+      marginBps: 10_000,
+      belowMinimumMargin: false,
     });
   });
 });

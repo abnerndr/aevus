@@ -167,10 +167,13 @@ export function calculatePricing(input: PricingInput): PricingResult {
   const { context, salePriceCents, rule, quote } = parsed.data;
   const fallback = rule && appliesTo(rule, context) ? rule : undefined;
   if (quote && quote.salePriceCents === salePriceCents && sameContext(quote.context, context)) {
+    const commissionBps = quote.commissionBps ?? null;
     const fixedFeeCents = quote.fixedFeeCents ?? null;
     const fees: FeeAmounts = {
-      commissionBps: quote.commissionBps ?? null,
-      commissionCents: fixedFeeCents === null ? null : quote.marketplaceFeeCents - fixedFeeCents,
+      commissionBps,
+      commissionCents: fixedFeeCents === null || commissionBps !== null
+        ? null
+        : quote.marketplaceFeeCents - fixedFeeCents,
       fixedFeeCents,
       marketplaceFeeCents: quote.marketplaceFeeCents,
       marketplaceFeeSource: { kind: "api" },
@@ -197,9 +200,16 @@ export function suggestPrice(input: ReversePricingInput & Pick<PricingInput, "qu
   if (!rule || !appliesTo(rule, context)) return failure("REGRA_DE_TAXA_NAO_ENCONTRADA");
 
   const priceBpsRemaining = basisPointsPerUnit - rule.commissionBps - taxRateBps - minimumMarginBps;
-  if (priceBpsRemaining <= 0) return failure("PRECO_SUGERIDO_INVIAVEL");
-
   const fixedCosts = costPriceCents + rule.fixedFeeCents + rule.shippingEstimateCents;
+  if (priceBpsRemaining < 0 || (priceBpsRemaining === 0 && fixedCosts > 0)) {
+    return failure("PRECO_SUGERIDO_INVIAVEL");
+  }
+  if (priceBpsRemaining === 0) {
+    return breakdown(
+      parsed.data, 1, estimatedFees(1, rule),
+      rule.shippingEstimateCents, ruleSource(rule),
+    );
+  }
 
   // Two rounded rates can shift profit by up to one cent in either direction.
   // Check the entire interval because the exact margin can decrease at a fee rounding step.

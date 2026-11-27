@@ -34,7 +34,7 @@ export const marketplaceFeeQuoteSchema = z.object({
   context: pricingContextSchema,
   salePriceCents: amountCentsSchema,
   marketplaceFeeCents: amountCentsSchema,
-  commissionBps: rateBpsSchema.optional(),
+  commissionBps: rateBpsSchema.nullish(),
   fixedFeeCents: amountCentsSchema.optional(),
   shippingEstimateCents: amountCentsSchema.optional(),
 }).refine(
