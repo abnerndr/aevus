@@ -445,4 +445,284 @@ describe("Shopee normalize helpers", () => {
     expect(missingRequiredAttributes(fields, {})).toHaveLength(1);
     expect(missingRequiredAttributes(fields, { "1000": "Aevus" })).toHaveLength(0);
   });
+
+  it("maps Shopee TEXT_FILED typo to TEXT_FIELD for UI", () => {
+    const fields = normalizeCategoryAttributes({
+      attribute_list: [
+        {
+          attribute_id: 42,
+          display_attribute_name: "Texto",
+          input_type: "TEXT_FILED",
+          is_mandatory: false,
+        },
+        {
+          attribute_id: 43,
+          display_attribute_name: "Livre",
+          is_mandatory: false,
+        },
+      ],
+    });
+    expect(fields.map((f) => f.valueType)).toEqual(["TEXT_FIELD", "TEXT_FIELD"]);
+  });
+});
+
+function publishTransport(overrides?: {
+  channels?: Array<Record<string, unknown>>;
+  onAddItem?: (body: Record<string, unknown>) => void;
+}): ShopeeHttpTransport {
+  const channels = overrides?.channels ?? [
+    { logistics_channel_id: 9001, enabled: true, force_enable: false, mask_channel_id: 0 },
+  ];
+  return mockTransport((request) => {
+    if (request.url.includes("/api/v2/product/get_attributes")) {
+      return jsonResponse(200, { error: "", response: { attribute_list: [] } });
+    }
+    if (request.url.includes("/api/v2/logistics/get_channel_list")) {
+      return jsonResponse(200, {
+        error: "",
+        response: { logistics_channel_list: channels },
+      });
+    }
+    if (request.url.includes("/api/v2/product/add_item")) {
+      const body = JSON.parse(String(request.body)) as Record<string, unknown>;
+      overrides?.onAddItem?.(body);
+      return jsonResponse(200, { error: "", response: { item_id: 777 } });
+    }
+    throw new Error(`unexpected ${request.url}`);
+  });
+}
+
+const basePublishProduct = {
+  sku: "SKU-1",
+  title: "Produto",
+  salePriceCents: 1990,
+  stock: 3,
+  images: ["shopee-image:img-1"],
+  weightG: 500,
+  dimensions: { lengthCm: 10, widthCm: 10, heightCm: 5 },
+  categoryId: "100017",
+  listingType: "shopee",
+};
+
+describe("Shopee publish fail-closed corrections (T09 R1)", () => {
+  it("only includes seller-enabled logistics (enabled or force_enable), never id-only", async () => {
+    let captured: Record<string, unknown> | undefined;
+    const adapter = createShopeeAdapter({
+      transport: publishTransport({
+        channels: [
+          {
+            logistics_channel_id: 1,
+            enabled: false,
+            force_enable: false,
+            mask_channel_id: 0,
+          },
+          {
+            logistics_channel_id: 2,
+            enabled: true,
+            force_enable: false,
+            mask_channel_id: 0,
+          },
+          {
+            logistics_channel_id: 3,
+            enabled: false,
+            force_enable: true,
+            mask_channel_id: 99,
+          },
+          {
+            logistics_channel_id: 4,
+            enabled: false,
+            force_enable: false,
+            mask_channel_id: 50,
+          },
+        ],
+        onAddItem: (body) => {
+          captured = body;
+        },
+      }),
+      config,
+      nowSeconds: () => 1600000000,
+    });
+
+    const result = await adapter.publishProduct({
+      accessToken: "access-1",
+      extras: { shopId: "67890" },
+      product: basePublishProduct,
+    });
+    expect(result.ok).toBe(true);
+    expect(captured?.logistic_info).toEqual([
+      { logistic_id: 2, enabled: true },
+      { logistic_id: 3, enabled: true },
+    ]);
+  });
+
+  it("fails closed when no seller-enabled logistics exist", async () => {
+    const adapter = createShopeeAdapter({
+      transport: publishTransport({
+        channels: [
+          {
+            logistics_channel_id: 9,
+            enabled: false,
+            force_enable: false,
+            mask_channel_id: 1,
+          },
+        ],
+      }),
+      config,
+      nowSeconds: () => 1600000000,
+    });
+    const result = await adapter.publishProduct({
+      accessToken: "access-1",
+      extras: { shopId: "67890" },
+      product: basePublishProduct,
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("SHOPEE_LOGISTICA_OBRIGATORIA");
+  });
+
+  it("uses logisticInfo from publicationMetadata when provided by UI", async () => {
+    let captured: Record<string, unknown> | undefined;
+    const adapter = createShopeeAdapter({
+      transport: publishTransport({
+        channels: [
+          {
+            logistics_channel_id: 9001,
+            enabled: true,
+            force_enable: false,
+            mask_channel_id: 0,
+          },
+        ],
+        onAddItem: (body) => {
+          captured = body;
+        },
+      }),
+      config,
+      nowSeconds: () => 1600000000,
+    });
+    const result = await adapter.publishProduct({
+      accessToken: "access-1",
+      extras: { shopId: "67890" },
+      product: {
+        ...basePublishProduct,
+        publicationMetadata: {
+          logisticInfo: [{ logistic_id: 4242, enabled: true }],
+        },
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(captured?.logistic_info).toEqual([{ logistic_id: 4242, enabled: true }]);
+  });
+
+  it("fails closed when weight is missing or invalid (no fabricated 0.3 kg)", async () => {
+    const adapter = createShopeeAdapter({
+      transport: publishTransport(),
+      config,
+      nowSeconds: () => 1600000000,
+    });
+    for (const weightG of [undefined, 0, -1] as const) {
+      const result = await adapter.publishProduct({
+        accessToken: "access-1",
+        extras: { shopId: "67890" },
+        product: { ...basePublishProduct, weightG },
+      });
+      expect(result.ok).toBe(false);
+      if (result.ok) continue;
+      expect(result.code).toBe("SHOPEE_PESO_OBRIGATORIO");
+      expect(result.message).toMatch(/peso/i);
+    }
+  });
+
+  it("fails closed when dimensions are missing", async () => {
+    const adapter = createShopeeAdapter({
+      transport: publishTransport(),
+      config,
+      nowSeconds: () => 1600000000,
+    });
+    const result = await adapter.publishProduct({
+      accessToken: "access-1",
+      extras: { shopId: "67890" },
+      product: { ...basePublishProduct, dimensions: undefined },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("SHOPEE_DIMENSOES_OBRIGATORIAS");
+  });
+});
+
+describe("Shopee order import partial failures (T09 R1)", () => {
+  it("does not return silent success when some orders fail normalize", async () => {
+    const transport = mockTransport((request) => {
+      if (request.url.includes("/api/v2/order/get_order_list")) {
+        return jsonResponse(200, {
+          error: "",
+          response: {
+            more: false,
+            order_list: [{ order_sn: "SN-OK" }, { order_sn: "SN-BAD" }],
+          },
+        });
+      }
+      if (request.url.includes("/api/v2/order/get_order_detail")) {
+        return jsonResponse(200, {
+          error: "",
+          response: {
+            order_list: [
+              {
+                order_sn: "SN-OK",
+                order_status: "READY_TO_SHIP",
+                create_time: 1700000000,
+                total_amount: 10,
+                item_list: [
+                  {
+                    item_id: 1,
+                    model_quantity_purchased: 1,
+                    model_discounted_price: 10,
+                  },
+                ],
+              },
+              {
+                // missing order_sn / required fields → normalize failure
+                order_status: "READY_TO_SHIP",
+                create_time: 1700000000,
+                total_amount: 10,
+                item_list: [],
+              },
+            ],
+          },
+        });
+      }
+      throw new Error(`unexpected ${request.url}`);
+    });
+
+    const adapter = createShopeeAdapter({ transport, config, nowSeconds: () => 1600000000 });
+    const result = await adapter.fetchOrders({
+      accessToken: "access-1",
+      extras: { shopId: "67890" },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toMatch(/SHOPEE_PEDIDOS_/);
+    expect(result.message).toMatch(/normaliz/i);
+  });
+
+  it("treats provider warning on order list/detail as failure", async () => {
+    const transport = mockTransport((request) => {
+      if (request.url.includes("/api/v2/order/get_order_list")) {
+        return jsonResponse(200, {
+          error: "",
+          warning: "order list truncated",
+          response: { more: false, order_list: [{ order_sn: "SN-1" }] },
+        });
+      }
+      throw new Error(`unexpected ${request.url}`);
+    });
+    const adapter = createShopeeAdapter({ transport, config, nowSeconds: () => 1600000000 });
+    const result = await adapter.fetchOrders({
+      accessToken: "access-1",
+      extras: { shopId: "67890" },
+    });
+    expect(result.ok).toBe(false);
+    if (result.ok) return;
+    expect(result.code).toBe("SHOPEE_PEDIDOS_PARCIAIS");
+    expect(result.message).toMatch(/aviso|parcial|warning/i);
+  });
 });

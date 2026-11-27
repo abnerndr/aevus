@@ -31,4 +31,11 @@ export {
   buildAttributeList,
 } from "./category-attributes";
 export type { SellerAttributeField } from "./category-attributes";
+export {
+  normalizeCategoryList,
+  filterPublishableCategories,
+} from "./categories";
+export type { ShopeeCategoryOption } from "./categories";
+export { pickEnabledLogistics, parseLogisticInfoMeta } from "./logistics";
+export type { ShopeeLogisticInfo } from "./logistics";
 export { fetchSafeMediaBytes } from "./media-fetch";

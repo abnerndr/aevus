@@ -25,6 +25,7 @@ import { createShopeeClient, type ShopeeClient } from "./client";
 import { getShopeeConfig, type ShopeeConfig } from "./config";
 import { defaultShopeeTransport, type ShopeeHttpTransport } from "./http";
 import { extractNfeAccessKeyFromXml, isAuthorizedNfeProcXml } from "./invoice-xml";
+import { parseLogisticInfoMeta, pickEnabledLogistics } from "./logistics";
 import { fetchSafeMediaBytes } from "./media-fetch";
 import { normalizeShopeeOrder } from "./normalize-order";
 
@@ -47,9 +48,19 @@ function centsToReais(cents: number) {
   return Math.round(cents) / 100;
 }
 
-function gramsToKg(weightG?: number): number {
-  if (!weightG || !Number.isFinite(weightG) || weightG <= 0) return 0.3;
-  return Math.round((weightG / 1000) * 1000) / 1000;
+/** Convert grams → KG; missing/invalid weight fails closed (never fabricate). */
+function gramsToKg(
+  weightG?: number,
+): { ok: true; kg: number } | { ok: false; code: string; message: string } {
+  if (typeof weightG !== "number" || !Number.isFinite(weightG) || weightG <= 0) {
+    return {
+      ok: false,
+      code: "SHOPEE_PESO_OBRIGATORIO",
+      message:
+        "Informe o peso do produto em gramas (valor positivo). A Shopee exige peso em KG e não inventamos um padrão.",
+    };
+  }
+  return { ok: true, kg: Math.round((weightG / 1000) * 1000) / 1000 };
 }
 
 function extractImageIds(data: unknown): string[] {
@@ -343,22 +354,21 @@ export function createShopeeAdapter(options?: {
         imageIds.push(...ids);
       }
 
-      let logisticInfo: Array<{ logistic_id: number; enabled: boolean }> = [];
-      if (Array.isArray(meta.logisticInfo)) {
-        logisticInfo = meta.logisticInfo as Array<{ logistic_id: number; enabled: boolean }>;
-      } else {
+      const fromMeta = parseLogisticInfoMeta(meta.logisticInfo);
+      let logisticInfo = fromMeta ?? [];
+      if (!fromMeta) {
         const channels = await client.getChannelList(input.accessToken, shopId);
         if (!channels.ok) {
           return { ok: false, code: channels.code, message: channels.message };
         }
-        const list = channels.data?.logistics_channel_list ?? [];
-        logisticInfo = list
-          .filter((row) => row.enabled === true || row.mask_channel_id != null || row.logistics_channel_id != null)
-          .map((row) => {
-            const id = Number(row.logistics_channel_id ?? row.logistic_id ?? row.mask_channel_id);
-            return { logistic_id: id, enabled: true };
-          })
-          .filter((row) => Number.isFinite(row.logistic_id));
+        if (channels.warning) {
+          return {
+            ok: false,
+            code: "SHOPEE_LOGISTICA_PARCIAL",
+            message: `Consulta de logística com aviso da Shopee (falha parcial): ${channels.warning}`,
+          };
+        }
+        logisticInfo = pickEnabledLogistics(channels.data?.logistics_channel_list);
       }
 
       if (logisticInfo.length === 0) {
@@ -366,12 +376,31 @@ export function createShopeeAdapter(options?: {
           ok: false,
           code: "SHOPEE_LOGISTICA_OBRIGATORIA",
           message:
-            "Nenhuma logística habilitada encontrada. Configure canais de envio na Shopee ou informe logisticInfo nos metadados.",
+            "Nenhuma logística habilitada encontrada. Ative canais de envio na Shopee ou selecione logisticInfo na publicação.",
         };
       }
 
-      const weightKg = gramsToKg(input.product.weightG);
+      const weight = gramsToKg(input.product.weightG);
+      if (!weight.ok) return weight;
+
       const dimensions = input.product.dimensions;
+      if (
+        !dimensions
+        || !Number.isFinite(dimensions.lengthCm)
+        || !Number.isFinite(dimensions.widthCm)
+        || !Number.isFinite(dimensions.heightCm)
+        || dimensions.lengthCm <= 0
+        || dimensions.widthCm <= 0
+        || dimensions.heightCm <= 0
+      ) {
+        return {
+          ok: false,
+          code: "SHOPEE_DIMENSOES_OBRIGATORIAS",
+          message:
+            "Informe comprimento, largura e altura em CM (valores positivos). A Shopee exige dimensões e não inventamos padrões.",
+        };
+      }
+
       const sellerStock: Array<{ stock: number; location_id?: string }> = [
         locationId
           ? { stock: input.product.stock, location_id: locationId }
@@ -381,7 +410,7 @@ export function createShopeeAdapter(options?: {
       const payload: Record<string, unknown> = {
         item_name: input.product.title.slice(0, 120),
         description: (input.product.description ?? input.product.title).slice(0, 3000),
-        weight: weightKg,
+        weight: weight.kg,
         category_id: Number(input.product.categoryId) || input.product.categoryId,
         image: { image_id_list: imageIds },
         logistic_info: logisticInfo,
@@ -390,15 +419,12 @@ export function createShopeeAdapter(options?: {
         original_price: centsToReais(input.product.salePriceCents),
         seller_stock: sellerStock,
         attribute_list: buildAttributeList(input.product.attributes),
-      };
-
-      if (dimensions) {
-        payload.dimension = {
+        dimension: {
           package_length: dimensions.lengthCm,
           package_width: dimensions.widthCm,
           package_height: dimensions.heightCm,
-        };
-      }
+        },
+      };
 
       if (existingId) {
         payload.item_id = Number(existingId) || existingId;
@@ -446,7 +472,7 @@ export function createShopeeAdapter(options?: {
             imageIdList: imageIds,
             locationId,
             logisticInfo,
-            weightKg,
+            weightKg: weight.kg,
           },
         };
       }
@@ -483,7 +509,7 @@ export function createShopeeAdapter(options?: {
           imageIdList: imageIds,
           locationId,
           logisticInfo,
-          weightKg,
+          weightKg: weight.kg,
         },
       };
     },
@@ -563,6 +589,13 @@ export function createShopeeAdapter(options?: {
         timeRangeField,
       });
       if (!list.ok) return { ok: false, code: list.code, message: list.message };
+      if (list.warning) {
+        return {
+          ok: false,
+          code: "SHOPEE_PEDIDOS_PARCIAIS",
+          message: `Listagem de pedidos com aviso da Shopee (falha parcial): ${list.warning}`,
+        };
+      }
 
       const snList = (list.data?.order_list ?? [])
         .map((row) => (typeof row.order_sn === "string" ? row.order_sn : null))
@@ -582,22 +615,37 @@ export function createShopeeAdapter(options?: {
         orderSnList: snList,
       });
       if (!detail.ok) return { ok: false, code: detail.code, message: detail.message };
+      if (detail.warning) {
+        return {
+          ok: false,
+          code: "SHOPEE_PEDIDOS_PARCIAIS",
+          message: `Detalhe de pedidos com aviso da Shopee (falha parcial): ${detail.warning}`,
+        };
+      }
 
       const orders = [];
+      const normalizeErrors: string[] = [];
       for (const raw of detail.data?.order_list ?? []) {
         const normalized = normalizeShopeeOrder(raw);
         if ("error" in normalized) {
-          // Skip malformed rows without inventing data; surface as partial via warning path below.
+          normalizeErrors.push(normalized.error);
           continue;
         }
         orders.push(normalized);
       }
 
-      if (orders.length === 0 && snList.length > 0) {
+      if (normalizeErrors.length > 0) {
+        const total = (detail.data?.order_list ?? []).length;
         return {
           ok: false,
-          code: "SHOPEE_PEDIDOS_INVALIDOS",
-          message: "A Shopee retornou pedidos que não puderam ser normalizados.",
+          code:
+            orders.length === 0
+              ? "SHOPEE_PEDIDOS_INVALIDOS"
+              : "SHOPEE_PEDIDOS_PARCIAIS",
+          message:
+            orders.length === 0
+              ? "A Shopee retornou pedidos que não puderam ser normalizados."
+              : `Falha parcial na importação: ${normalizeErrors.length} de ${total} pedido(s) não puderam ser normalizados (${normalizeErrors[0]}).`,
         };
       }
 

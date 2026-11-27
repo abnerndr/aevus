@@ -19,6 +19,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import type { SellerAttributeField } from "@/integrations/shopee/category-attributes";
+import type { ShopeeCategoryOption } from "@/integrations/shopee/categories";
 import { apiRequestErrorMessage, requestApi } from "@/lib/api-request";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import type { ConnectedStore } from "@/schemas/products";
@@ -36,6 +37,19 @@ type AttributesResponse = {
   required: SellerAttributeField[];
 };
 
+type CategoriesResponse = {
+  categories: ShopeeCategoryOption[];
+};
+
+type LogisticsResponse = {
+  channels: Array<{
+    logisticId: number;
+    name: string;
+    enabled: boolean;
+    forceEnable: boolean;
+  }>;
+};
+
 function salePriceToCents(value: string) {
   const [whole, decimals = ""] = value.replace(",", ".").split(".");
   return Number(whole) * 100 + Number(decimals.padEnd(2, "0"));
@@ -50,13 +64,31 @@ export function PublishShopee({
   const shopeeStores = stores.filter((store) => store.channel === "shopee");
   const [storeId, setStoreId] = useState(shopeeStores[0]?.id ?? "");
   const [categoryId, setCategoryId] = useState("");
+  const [categorySearch, setCategorySearch] = useState("");
   const [categoryQuery, setCategoryQuery] = useState("");
   const [salePrice, setSalePrice] = useState(defaultSalePrice);
   const [locationId, setLocationId] = useState("");
   const [externalItemId, setExternalItemId] = useState("");
   const [attributeValues, setAttributeValues] = useState<Record<string, string>>({});
+  const [selectedLogistics, setSelectedLogistics] = useState<number[]>([]);
 
+  const categoriesEnabled = Boolean(storeId);
   const attributesEnabled = Boolean(storeId && categoryQuery.trim());
+  const logisticsEnabled = Boolean(storeId);
+
+  const categoriesQuery = useQuery({
+    queryKey: ["shopee-categories", storeId, categorySearch],
+    enabled: categoriesEnabled,
+    queryFn: () =>
+      requestApi<CategoriesResponse>(
+        `/api/integracoes/shopee/categorias?storeId=${encodeURIComponent(storeId)}${
+          categorySearch.trim()
+            ? `&q=${encodeURIComponent(categorySearch.trim())}`
+            : ""
+        }`,
+        { headers: { [sessionIdentityHeader]: sessionId } },
+      ),
+  });
 
   const attributesQuery = useQuery({
     queryKey: ["shopee-category-attributes", storeId, categoryQuery],
@@ -64,6 +96,16 @@ export function PublishShopee({
     queryFn: () =>
       requestApi<AttributesResponse>(
         `/api/integracoes/shopee/atributos?storeId=${encodeURIComponent(storeId)}&categoryId=${encodeURIComponent(categoryQuery.trim())}`,
+        { headers: { [sessionIdentityHeader]: sessionId } },
+      ),
+  });
+
+  const logisticsQuery = useQuery({
+    queryKey: ["shopee-logistics", storeId],
+    enabled: logisticsEnabled,
+    queryFn: () =>
+      requestApi<LogisticsResponse>(
+        `/api/integracoes/shopee/logistica?storeId=${encodeURIComponent(storeId)}`,
         { headers: { [sessionIdentityHeader]: sessionId } },
       ),
   });
@@ -77,6 +119,8 @@ export function PublishShopee({
     [attributesQuery.data?.attributes],
   );
 
+  const logisticsChannels = logisticsQuery.data?.channels ?? [];
+
   const publishMutation = useMutation({
     mutationFn: async () => {
       const attributes: Record<string, unknown> = {};
@@ -84,6 +128,10 @@ export function PublishShopee({
         if (!value.trim()) continue;
         attributes[id] = value.trim();
       }
+      const logisticInfo =
+        selectedLogistics.length > 0
+          ? selectedLogistics.map((logistic_id) => ({ logistic_id, enabled: true }))
+          : undefined;
       return requestApi<{
         listingId: string;
         externalItemId: string;
@@ -99,6 +147,7 @@ export function PublishShopee({
           attributes,
           publicationMetadata: {
             ...(locationId.trim() ? { locationId: locationId.trim() } : {}),
+            ...(logisticInfo ? { logisticInfo } : {}),
           },
           ...(externalItemId.trim() ? { externalItemId: externalItemId.trim() } : {}),
         }),
@@ -116,12 +165,14 @@ export function PublishShopee({
       <Alert>
         <AlertTitle>Shopee</AlertTitle>
         <AlertDescription>
-          Conecte uma loja Shopee em Minhas Lojas para publicar. Sem loja conectada não há consulta
-          autenticada de atributos na API.
+          Conecte uma loja Shopee em Minhas Lojas para consultar categorias/atributos e publicar.
+          Sem loja conectada não há consulta autenticada na API.
         </AlertDescription>
       </Alert>
     );
   }
+
+  const activeCategory = categoryId.trim() || categoryQuery.trim();
 
   return (
     <Card>
@@ -135,7 +186,16 @@ export function PublishShopee({
       <CardContent className="space-y-4">
         <div className="space-y-2">
           <Label htmlFor="shopee-store">Loja</Label>
-          <Select value={storeId} onValueChange={setStoreId}>
+          <Select
+            value={storeId}
+            onValueChange={(value) => {
+              setStoreId(value);
+              setSelectedLogistics([]);
+              setCategoryId("");
+              setCategoryQuery("");
+              setAttributeValues({});
+            }}
+          >
             <SelectTrigger id="shopee-store">
               <SelectValue placeholder="Selecione a loja" />
             </SelectTrigger>
@@ -151,17 +211,77 @@ export function PublishShopee({
           </Select>
         </div>
 
+        <div className="space-y-2">
+          <Label htmlFor="shopee-category-search">Buscar categoria (folha)</Label>
+          <div className="flex flex-wrap gap-2">
+            <Input
+              id="shopee-category-search"
+              value={categorySearch}
+              onChange={(event) => setCategorySearch(event.target.value)}
+              placeholder="Nome ou ID da categoria"
+              className="min-w-[12rem] flex-1"
+            />
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!storeId || categoriesQuery.isFetching}
+              onClick={() => void categoriesQuery.refetch()}
+            >
+              {categoriesQuery.isFetching ? (
+                <Loader2 className="animate-spin" data-icon="inline-start" />
+              ) : (
+                <RefreshCw data-icon="inline-start" />
+              )}
+              Buscar categorias
+            </Button>
+          </div>
+          {categoriesQuery.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Categorias</AlertTitle>
+              <AlertDescription>
+                {apiRequestErrorMessage(categoriesQuery.error)}
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {(categoriesQuery.data?.categories.length ?? 0) > 0 ? (
+            <Select
+              value={categoryId || undefined}
+              onValueChange={(value) => {
+                setCategoryId(value);
+                setCategoryQuery(value);
+                setAttributeValues({});
+              }}
+            >
+              <SelectTrigger id="shopee-category-select">
+                <SelectValue placeholder="Selecione uma categoria folha" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {categoriesQuery.data!.categories.map((category) => (
+                    <SelectItem key={category.id} value={category.id}>
+                      {category.label} ({category.id})
+                    </SelectItem>
+                  ))}
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+          ) : (
+            <p className="text-muted-foreground text-sm">
+              Com a loja conectada, busque categorias folha (`has_children=false`) pela API em vez
+              de digitar só o ID.
+            </p>
+          )}
+        </div>
+
         <div className="grid gap-4 sm:grid-cols-2">
           <div className="space-y-2">
-            <Label htmlFor="shopee-category">Categoria (category_id)</Label>
+            <Label htmlFor="shopee-category">Categoria selecionada</Label>
             <Input
               id="shopee-category"
-              value={categoryQuery}
-              onChange={(event) => {
-                setCategoryQuery(event.target.value);
-                setCategoryId(event.target.value);
-              }}
-              placeholder="Ex.: 100017"
+              value={activeCategory}
+              readOnly
+              placeholder="Selecione na busca acima"
             />
           </div>
           <div className="space-y-2">
@@ -192,6 +312,72 @@ export function PublishShopee({
               onChange={(event) => setExternalItemId(event.target.value)}
             />
           </div>
+        </div>
+
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Label>Logística habilitada</Label>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={!storeId || logisticsQuery.isFetching}
+              onClick={() => void logisticsQuery.refetch()}
+            >
+              {logisticsQuery.isFetching ? (
+                <Loader2 className="animate-spin" data-icon="inline-start" />
+              ) : (
+                <RefreshCw data-icon="inline-start" />
+              )}
+              Atualizar canais
+            </Button>
+          </div>
+          {logisticsQuery.isError ? (
+            <Alert variant="destructive">
+              <AlertTitle>Logística</AlertTitle>
+              <AlertDescription>{apiRequestErrorMessage(logisticsQuery.error)}</AlertDescription>
+            </Alert>
+          ) : null}
+          {logisticsChannels.length === 0 && logisticsQuery.isSuccess ? (
+            <Alert variant="destructive">
+              <AlertTitle>Nenhum canal habilitado</AlertTitle>
+              <AlertDescription>
+                Ative canais de envio na Shopee. A publicação falha fechado sem logística
+                habilitada (`enabled`/`force_enable`).
+              </AlertDescription>
+            </Alert>
+          ) : null}
+          {logisticsChannels.length > 0 ? (
+            <ul className="space-y-2 text-sm">
+              {logisticsChannels.map((channel) => {
+                const checked = selectedLogistics.includes(channel.logisticId);
+                return (
+                  <li key={channel.logisticId} className="flex items-center gap-2">
+                    <input
+                      id={`shopee-log-${channel.logisticId}`}
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(event) => {
+                        setSelectedLogistics((prev) =>
+                          event.target.checked
+                            ? [...prev, channel.logisticId]
+                            : prev.filter((id) => id !== channel.logisticId),
+                        );
+                      }}
+                    />
+                    <Label htmlFor={`shopee-log-${channel.logisticId}`} className="font-normal">
+                      {channel.name} ({channel.logisticId})
+                      {channel.forceEnable ? " — obrigatório" : ""}
+                    </Label>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
+          <p className="text-muted-foreground text-xs">
+            Se nenhum canal for marcado, usamos todos os canais seller-enabled da loja; se não
+            houver nenhum, a publicação falha.
+          </p>
         </div>
 
         <div className="flex flex-wrap gap-2">
@@ -286,7 +472,7 @@ export function PublishShopee({
 
         <Button
           type="button"
-          disabled={publishMutation.isPending || !storeId || !(categoryId || categoryQuery).trim()}
+          disabled={publishMutation.isPending || !storeId || !activeCategory}
           onClick={() => publishMutation.mutate()}
         >
           {publishMutation.isPending ? (

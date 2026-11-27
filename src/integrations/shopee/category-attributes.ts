@@ -35,10 +35,12 @@ export function normalizeCategoryAttributes(raw: unknown): SellerAttributeField[
       (typeof attr.display_attribute_name === "string" && attr.display_attribute_name.trim())
       || (typeof attr.original_attribute_name === "string" && attr.original_attribute_name.trim())
       || id;
-    const valueType =
+    const rawType =
       typeof attr.input_type === "string" && attr.input_type.trim()
         ? attr.input_type.trim()
-        : "TEXT_FILED";
+        : "TEXT_FIELD";
+    // Shopee documents TEXT_FILED (typo); normalize for UI/consumers.
+    const valueType = rawType === "TEXT_FILED" ? "TEXT_FIELD" : rawType;
 
     const options: Array<{ id: string; label: string }> = [];
     if (Array.isArray(attr.attribute_value_list)) {
