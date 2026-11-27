@@ -137,13 +137,28 @@ export async function ensureFocusIssuer(input: {
     && existing.cnpj === profileCnpj
     && existing.environment === config.environment
   ) {
-    // Refresh certificate on Focus when profile was updated after provision.
-    await client.updateCompanyCertificate({
-      companyId: existing.focusCompanyId,
-      arquivoCertificadoBase64: cert.pfxBase64,
-      senhaCertificado: cert.password,
-      regimeTributario: profile.crt === 4 ? 4 : 1,
-    });
+    const needsCertRefresh = profile.updatedAt.getTime() > existing.updatedAt.getTime();
+    if (needsCertRefresh) {
+      const refreshed = await client.updateCompanyCertificate({
+        companyId: existing.focusCompanyId,
+        arquivoCertificadoBase64: cert.pfxBase64,
+        senhaCertificado: cert.password,
+        regimeTributario: profile.crt === 4 ? 4 : 1,
+      });
+      if (!refreshed.ok) {
+        return {
+          ok: false,
+          code: refreshed.code,
+          message:
+            refreshed.message
+            || "Não foi possível atualizar o certificado A1 na Focus. Corrija o certificado e tente de novo.",
+        };
+      }
+      await getDb()
+        .update(focusIssuers)
+        .set({ updatedAt: new Date() })
+        .where(eq(focusIssuers.ownerId, input.ownerId));
+    }
 
     const emissionToken = cipher.decrypt(existing.emissionTokenEnc).toString("utf8");
     return {

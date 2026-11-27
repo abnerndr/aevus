@@ -181,6 +181,8 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
       await queryClient.invalidateQueries({ queryKey: orderQueryKeys.all(sessionId) });
       if (data.failed === 0) {
         toast.success(`Lote enviado: ${data.total} pedido(s).`);
+      } else if (data.failed === data.total) {
+        toast.error(`Lote falhou: ${data.failed} de ${data.total} pedido(s).`);
       } else {
         toast.message(`Lote parcial: ${data.total - data.failed} ok, ${data.failed} com falha.`);
       }
@@ -201,6 +203,23 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: orderQueryKeys.all(sessionId) });
       toast.success("Reenvio da NF-e ao marketplace solicitado.");
+    },
+    onError: (error) => toast.error(apiRequestErrorMessage(error)),
+  });
+
+  const cancelNfe = useMutation({
+    mutationFn: ({ orderId, justificativa }: { orderId: string; justificativa: string }) =>
+      requestApi(
+        `/api/pedidos/${orderId}/nfe/cancelar`,
+        {
+          method: "POST",
+          headers: { [sessionIdentityHeader]: sessionId },
+          body: JSON.stringify({ justificativa }),
+        },
+      ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: orderQueryKeys.all(sessionId) });
+      toast.success("Cancelamento da NF-e enviado à Focus.");
     },
     onError: (error) => toast.error(apiRequestErrorMessage(error)),
   });
@@ -478,6 +497,26 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
                         >
                           <RefreshCw data-icon="inline-start" />
                           Reenviar ao marketplace
+                        </Button>
+                      ) : null}
+                      {detail.data.invoice.status === "authorized"
+                        && detail.data.invoice.cancellationAllowed === true ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={cancelNfe.isPending}
+                          onClick={() => {
+                            const justificativa = window.prompt(
+                              "Justificativa do cancelamento (mínimo 15 caracteres):",
+                            );
+                            if (!justificativa) return;
+                            cancelNfe.mutate({
+                              orderId: detail.data!.id,
+                              justificativa,
+                            });
+                          }}
+                        >
+                          Cancelar NF-e
                         </Button>
                       ) : null}
                     </div>

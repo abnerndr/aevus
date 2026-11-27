@@ -179,6 +179,14 @@ export function buildFocusNfePayload(input: BuildNfePayloadInput): PayloadBuildS
       };
     }
   }
+  if (!/^\d{7}$/.test(input.recipient.municipalityCode.trim())) {
+    return {
+      ok: false,
+      code: "DESTINATARIO_IBGE",
+      message:
+        "O código IBGE do município do destinatário precisa ter 7 dígitos. Não inventamos esse dado.",
+    };
+  }
 
   const issuerCnpj = normalizeCnpj(input.issuer.cnpj);
   if (!isValidCnpj(issuerCnpj)) {

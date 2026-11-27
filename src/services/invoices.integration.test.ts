@@ -12,6 +12,7 @@ import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import { createCredentialCipher } from "@/lib/credential-crypto";
 import {
   applyFocusWebhook,
+  cancelInvoiceForOrder,
   claimInvoiceEmission,
   deliverInvoiceToMarketplace,
   emitInvoiceForOrder,
@@ -78,6 +79,9 @@ async function account(): Promise<Auth> {
 function mockFocusTransport(state: {
   refs: Map<string, Record<string, unknown>>;
   emitCalls: number;
+  certUpdates?: number;
+  ambiguousEmit?: boolean;
+  consultFail?: boolean;
 }) {
   return async (req: FocusHttpRequest): Promise<FocusHttpResponse> => {
     if (req.url.includes("/empresas") && req.method === "POST") {
@@ -96,6 +100,7 @@ function mockFocusTransport(state: {
       };
     }
     if (req.url.includes("/empresas/") && req.method === "PUT") {
+      state.certUpdates = (state.certUpdates ?? 0) + 1;
       const body = { id: "company-1" };
       return {
         status: 200,
@@ -107,6 +112,9 @@ function mockFocusTransport(state: {
     }
     if (req.method === "POST" && req.url.includes("/nfe")) {
       state.emitCalls += 1;
+      if (state.ambiguousEmit) {
+        throw new Error("socket hang up");
+      }
       const url = new URL(req.url);
       const ref = url.searchParams.get("ref")!;
       if (state.refs.has(ref)) {
@@ -138,7 +146,34 @@ function mockFocusTransport(state: {
         json: async () => doc,
       };
     }
+    if (req.method === "DELETE" && req.url.includes("/nfe/")) {
+      const ref = decodeURIComponent(req.url.split("/nfe/")[1]!.split("?")[0]!);
+      const doc = {
+        status: "cancelado",
+        chave_nfe: "NFe352607ABCDE01200018155001000000123123456789A",
+        numero: "1",
+        serie: "1",
+        cancelavel: false,
+      };
+      state.refs.set(ref, doc);
+      return {
+        status: 200,
+        headers: { get: () => "application/json" },
+        text: async () => JSON.stringify(doc),
+        arrayBuffer: async () => Buffer.from(JSON.stringify(doc)),
+        json: async () => doc,
+      };
+    }
     if (req.method === "GET" && req.url.includes("/nfe/")) {
+      if (state.consultFail) {
+        return {
+          status: 503,
+          headers: { get: () => "application/json" },
+          text: async () => JSON.stringify({ mensagem: "indisponivel" }),
+          arrayBuffer: async () => Buffer.from("{}"),
+          json: async () => ({ mensagem: "indisponivel" }),
+        };
+      }
       const ref = decodeURIComponent(req.url.split("/nfe/")[1]!.split("?")[0]!);
       const doc = state.refs.get(ref);
       if (!doc) {
@@ -194,27 +229,30 @@ async function seedOrder(ownerId: string) {
 
   const pfxBytes = buildPkcs12Fixture({ cnpj: "11222333000181", password: "cert-pass" });
   const cipher = createCredentialCipher(encryptionKey);
-  await getDb().insert(fiscalProfiles).values({
-    ownerId,
-    cnpj: "11222333000181",
-    razaoSocial: "Comércio MEI",
-    ie: "ISENTO",
-    taxRegime: "MEI",
-    crt: 4,
-    defaultCfop: "5102",
-    defaultCsosn: "102",
-    address: {
-      street: "Rua A",
-      number: "10",
-      neighborhood: "Centro",
-      city: "São Paulo",
-      state: "SP",
-      postalCode: "01001000",
-      municipalityCode: "3550308",
-    },
-    certificateA1Enc: cipher.encrypt(pfxBytes),
-    certificatePasswordEnc: cipher.encrypt("cert-pass"),
-  });
+  await getDb()
+    .insert(fiscalProfiles)
+    .values({
+      ownerId,
+      cnpj: "11222333000181",
+      razaoSocial: "Comércio MEI",
+      ie: "ISENTO",
+      taxRegime: "MEI",
+      crt: 4,
+      defaultCfop: "5102",
+      defaultCsosn: "102",
+      address: {
+        street: "Rua A",
+        number: "10",
+        neighborhood: "Centro",
+        city: "São Paulo",
+        state: "SP",
+        postalCode: "01001000",
+        municipalityCode: "3550308",
+      },
+      certificateA1Enc: cipher.encrypt(pfxBytes),
+      certificatePasswordEnc: cipher.encrypt("cert-pass"),
+    })
+    .onConflictDoNothing();
 
   const [product] = await getDb()
     .insert(products)
@@ -426,5 +464,171 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     const job = later.find((r) => r.invoiceId === emitted.invoice.id);
     expect(job).toBeTruthy();
     expect(job?.ok).toBe(false);
+  });
+
+  it("keeps pending provider_ref when ambiguous emit consult fails; retry reuses same ref", async () => {
+    const auth = await account();
+    const { orderId } = await seedOrder(auth.ownerId);
+    const state = {
+      refs: new Map<string, Record<string, unknown>>(),
+      emitCalls: 0,
+      ambiguousEmit: true,
+      consultFail: true,
+    };
+    const transport = mockFocusTransport(state);
+
+    const first = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      transport,
+    });
+    expect(first.ok).toBe(false);
+    if (first.ok) return;
+    expect(first.code).toBe("NFE_EMIT_AMBIGUA");
+    expect(first.invoice?.status).toBe("pending");
+    expect(first.invoice?.providerRef).toBeTruthy();
+    const ref = first.invoice!.providerRef!;
+
+    const [row] = await getDb()
+      .select()
+      .from(invoices)
+      .where(eq(invoices.id, first.invoice!.id));
+    expect(row.status).toBe("pending");
+    expect(row.providerRef).toBe(ref);
+
+    const claim = await claimInvoiceEmission({
+      ownerId: auth.ownerId,
+      orderId,
+    });
+    expect(claim.ok).toBe(true);
+    if (!claim.ok) return;
+    expect(claim.reused).toBe(true);
+    expect(claim.providerRef).toBe(ref);
+    expect(claim.invoiceId).toBe(first.invoice!.id);
+
+    state.ambiguousEmit = false;
+    state.consultFail = false;
+    const retry = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      transport,
+    });
+    expect(retry.ok).toBe(true);
+    if (!retry.ok) return;
+    expect(retry.invoice.providerRef).toBe(ref);
+    expect(retry.invoice.status).toBe("authorized");
+  });
+
+  it("cancels authorized invoice when Focus allows cancellation", async () => {
+    const auth = await account();
+    const { orderId } = await seedOrder(auth.ownerId);
+    const state = { refs: new Map<string, Record<string, unknown>>(), emitCalls: 0 };
+    const transport = mockFocusTransport(state);
+
+    const emitted = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      transport,
+    });
+    expect(emitted.ok).toBe(true);
+    if (!emitted.ok) return;
+    expect(emitted.invoice.cancellationAllowed).toBe(true);
+
+    const denied = await cancelInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      justificativa: "curta",
+      transport,
+    });
+    expect(denied.ok).toBe(false);
+    if (denied.ok) return;
+    expect(denied.code).toBe("JUSTIFICATIVA_CURTA");
+
+    const cancelled = await cancelInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      justificativa: "Cancelamento de teste com justificativa válida",
+      transport,
+    });
+    expect(cancelled.ok).toBe(true);
+    if (!cancelled.ok) return;
+    expect(cancelled.invoice.status).toBe("cancelled");
+  });
+
+  it("claims delivery jobs atomically so concurrent ticks do not double-select", async () => {
+    const auth = await account();
+    const { orderId } = await seedOrder(auth.ownerId);
+    const state = { refs: new Map<string, Record<string, unknown>>(), emitCalls: 0 };
+    const transport = mockFocusTransport(state);
+
+    const emitted = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      transport,
+    });
+    expect(emitted.ok).toBe(true);
+    if (!emitted.ok) return;
+
+    const due = new Date(Date.now() - 1000);
+    await getDb()
+      .update(invoices)
+      .set({
+        deliveryStatus: "scheduled",
+        deliveryDueAt: due,
+        deliveryError: null,
+      })
+      .where(eq(invoices.id, emitted.invoice.id));
+
+    const [a, b] = await Promise.all([
+      processDueInvoiceDeliveries({ now: new Date(), transport }),
+      processDueInvoiceDeliveries({ now: new Date(), transport }),
+    ]);
+    const hits = [...a, ...b].filter((r) => r.invoiceId === emitted.invoice.id);
+    expect(hits).toHaveLength(1);
+  });
+
+  it("refreshes Focus certificate only when fiscal profile was updated after issuer", async () => {
+    const auth = await account();
+    const { orderId } = await seedOrder(auth.ownerId);
+    const state = {
+      refs: new Map<string, Record<string, unknown>>(),
+      emitCalls: 0,
+      certUpdates: 0,
+    };
+    const transport = mockFocusTransport(state);
+
+    const first = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId,
+      transport,
+    });
+    expect(first.ok).toBe(true);
+    if (!first.ok) return;
+    expect(state.certUpdates).toBe(0);
+
+    const secondOrder = await seedOrder(auth.ownerId);
+    const second = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId: secondOrder.orderId,
+      transport,
+    });
+    expect(second.ok).toBe(true);
+    if (!second.ok) return;
+    expect(state.certUpdates).toBe(0);
+
+    await getDb()
+      .update(fiscalProfiles)
+      .set({ updatedAt: new Date(Date.now() + 60_000) })
+      .where(eq(fiscalProfiles.ownerId, auth.ownerId));
+
+    const thirdOrder = await seedOrder(auth.ownerId);
+    const third = await emitInvoiceForOrder({
+      ownerId: auth.ownerId,
+      orderId: thirdOrder.orderId,
+      transport,
+    });
+    expect(third.ok).toBe(true);
+    if (!third.ok) return;
+    expect(state.certUpdates).toBe(1);
   });
 });

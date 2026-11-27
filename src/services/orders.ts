@@ -277,6 +277,7 @@ export async function getOrderDetail(
         deliveryDueAt: invoiceRow.deliveryDueAt?.toISOString() ?? null,
         hasXml: Boolean(invoiceRow.xmlUrl),
         hasDanfe: Boolean(invoiceRow.danfeUrl),
+        cancellationAllowed: invoiceRow.cancellationAllowed,
       };
     }
   }

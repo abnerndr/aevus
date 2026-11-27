@@ -58,6 +58,7 @@ export type OrderInvoiceSummary = {
   deliveryDueAt: string | null;
   hasXml: boolean;
   hasDanfe: boolean;
+  cancellationAllowed: boolean | null;
 };
 
 export type OrderDetail = OrderListItem & {

@@ -1,6 +1,6 @@
 import "server-only";
 
-import { and, eq, inArray, lte, or, sql } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 
 import { getDb } from "@/db/client";
@@ -25,11 +25,14 @@ import {
 } from "@/integrations/focus-nfe";
 import { getMarketplaceAdapter } from "@/integrations/registry";
 import type { MarketplaceChannel } from "@/integrations/types";
+import { authorizationMatchesSecret } from "@/lib/secure-compare";
 import { ensureFocusIssuer, loadFocusEmissionToken } from "@/services/focus-issuer";
 import { ensureFreshMarketplaceCredentials } from "@/services/marketplace-token";
 import { writeSyncLog } from "@/services/sync-logs";
 
 const SHOPEE_DELAY_MS = 5 * 60 * 1000;
+/** Lease while a delivery worker holds a claimed job (crash recovery). */
+const DELIVERY_CLAIM_LEASE_MS = 15 * 60 * 1000;
 
 export type InvoicePublic = {
   id: string;
@@ -473,8 +476,30 @@ export async function emitInvoiceForOrder(input: {
         const invoice = await getInvoice(input.ownerId, claim.invoiceId);
         return { ok: true, invoice: invoice! };
       }
+
+      // Ambiguous POST + failed consult: keep pending + same provider_ref.
+      // Never reject — a new claim would mint another Focus note.
+      await getDb()
+        .update(invoices)
+        .set({
+          status: "pending",
+          errorMessage:
+            "Emissão em andamento ou sem confirmação da Focus. Tente novamente em instantes — a mesma referência será reutilizada.",
+          updatedAt: new Date(),
+        })
+        .where(and(eq(invoices.id, claim.invoiceId), eq(invoices.ownerId, input.ownerId)));
+
+      const invoice = await getInvoice(input.ownerId, claim.invoiceId);
+      return {
+        ok: false,
+        code: "NFE_EMIT_AMBIGUA",
+        message:
+          "Não foi possível confirmar a emissão na Focus (timeout ou falha temporária). A nota permanece pendente com a mesma referência — não gere outra.",
+        invoice: invoice ?? undefined,
+      };
     }
 
+    // Clear non-ambiguous Focus failures (e.g. 4xx) → rejected.
     await getDb()
       .update(invoices)
       .set({
@@ -549,6 +574,121 @@ export async function getInvoiceByOrder(ownerId: string, orderId: string) {
   return row ? toPublic(row) : null;
 }
 
+/**
+ * Cancel an authorized NF-e when Focus reports cancellation is allowed.
+ * Eligibility comes only from provider responses (`cancellationAllowed`).
+ */
+export async function cancelInvoiceForOrder(input: {
+  ownerId: string;
+  orderId: string;
+  justificativa: string;
+  client?: FocusNfeClient;
+  transport?: FocusHttpTransport;
+}): Promise<EmitInvoiceResult> {
+  const justificativa = input.justificativa.trim();
+  if (justificativa.length < 15) {
+    return {
+      ok: false,
+      code: "JUSTIFICATIVA_CURTA",
+      message: "A justificativa do cancelamento precisa ter pelo menos 15 caracteres.",
+    };
+  }
+
+  const [row] = await getDb()
+    .select({
+      invoice: invoices,
+      channel: stores.channel,
+      environment: focusIssuers.environment,
+    })
+    .from(invoices)
+    .innerJoin(orders, and(eq(orders.id, invoices.orderId), eq(orders.ownerId, invoices.ownerId)))
+    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
+    .leftJoin(focusIssuers, eq(focusIssuers.ownerId, invoices.ownerId))
+    .where(and(eq(invoices.orderId, input.orderId), eq(invoices.ownerId, input.ownerId)))
+    .orderBy(sql`${invoices.createdAt} desc`)
+    .limit(1);
+
+  if (!row) {
+    return {
+      ok: false,
+      code: "NFE_NAO_ENCONTRADA",
+      message: "Este pedido ainda não tem NF-e.",
+    };
+  }
+
+  if (row.invoice.status === "cancelled") {
+    const invoice = toPublic(row.invoice);
+    return { ok: true, invoice };
+  }
+
+  if (row.invoice.status !== "authorized") {
+    return {
+      ok: false,
+      code: "NFE_NAO_AUTORIZADA",
+      message: "Só é possível cancelar uma NF-e autorizada.",
+      invoice: toPublic(row.invoice),
+    };
+  }
+
+  if (row.invoice.cancellationAllowed !== true) {
+    return {
+      ok: false,
+      code: "CANCELAMENTO_NAO_PERMITIDO",
+      message: "A Focus não permite cancelar esta NF-e no momento.",
+      invoice: toPublic(row.invoice),
+    };
+  }
+
+  if (!row.invoice.providerRef) {
+    return {
+      ok: false,
+      code: "NFE_SEM_REF",
+      message: "A NF-e não tem referência na Focus para cancelar.",
+      invoice: toPublic(row.invoice),
+    };
+  }
+
+  const config = loadFocusNfeConfig();
+  const client =
+    input.client ?? createFocusNfeClient({ config, transport: input.transport });
+  const emissionToken = await loadFocusEmissionToken(input.ownerId);
+  if (!emissionToken) {
+    return {
+      ok: false,
+      code: "EMISSOR_AUSENTE",
+      message: "Emissor Focus não vinculado. Não é possível cancelar.",
+      invoice: toPublic(row.invoice),
+    };
+  }
+
+  const cancelled = await client.cancelNfe({
+    emissionToken,
+    ref: row.invoice.providerRef,
+    justificativa,
+  });
+
+  if (!cancelled.ok) {
+    return {
+      ok: false,
+      code: cancelled.code,
+      message: cancelled.message,
+      invoice: toPublic(row.invoice),
+    };
+  }
+
+  await persistFocusDocument({
+    ownerId: input.ownerId,
+    invoiceId: row.invoice.id,
+    doc: cancelled.data,
+    client,
+    channel: row.channel,
+    environment: row.environment ?? config.environment,
+  });
+
+  const invoice = await getInvoice(input.ownerId, row.invoice.id);
+  return { ok: true, invoice: invoice! };
+}
+
 export async function applyFocusWebhook(input: {
   ref: string;
   body: Record<string, unknown>;
@@ -566,12 +706,7 @@ export async function applyFocusWebhook(input: {
     };
   }
 
-  const expected = `Bearer ${config.webhookSecret}`;
-  const alt = config.webhookSecret;
-  if (
-    input.authorizationHeader !== expected
-    && input.authorizationHeader !== alt
-  ) {
+  if (!authorizationMatchesSecret(input.authorizationHeader, config.webhookSecret)) {
     return {
       ok: false,
       code: "WEBHOOK_NAO_AUTORIZADO",
@@ -950,6 +1085,42 @@ export async function deliverInvoiceToMarketplace(input: {
 }
 
 /**
+ * Atomically claim due delivery jobs (FOR UPDATE SKIP LOCKED + lease on due_at)
+ * so two worker ticks cannot double-upload the same invoice.
+ */
+async function claimDueInvoiceDeliveryJobs(input: {
+  limit: number;
+  now: Date;
+}): Promise<Array<{ id: string; ownerId: string }>> {
+  const leaseUntil = new Date(input.now.getTime() + DELIVERY_CLAIM_LEASE_MS);
+
+  return getDb().transaction(async (tx) => {
+    const claimed = await tx.execute(sql`
+      WITH due AS (
+        SELECT id
+        FROM invoices
+        WHERE delivery_status IN ('pending', 'scheduled', 'failed')
+          AND (delivery_due_at IS NULL OR delivery_due_at <= ${input.now})
+          AND status = 'authorized'
+        ORDER BY delivery_due_at ASC NULLS FIRST
+        LIMIT ${input.limit}
+        FOR UPDATE SKIP LOCKED
+      )
+      UPDATE invoices AS i
+      SET
+        delivery_due_at = ${leaseUntil},
+        updated_at = now()
+      FROM due
+      WHERE i.id = due.id
+      RETURNING i.id, i.owner_id AS "ownerId"
+    `);
+
+    const result = claimed as unknown as { rows?: Array<{ id: string; ownerId: string }> };
+    return Array.isArray(result.rows) ? result.rows : [];
+  });
+}
+
+/**
  * Process due marketplace delivery jobs (DB-backed; survives restart).
  */
 export async function processDueInvoiceDeliveries(input?: {
@@ -961,20 +1132,7 @@ export async function processDueInvoiceDeliveries(input?: {
   const now = input?.now ?? new Date();
   const limit = input?.limit ?? 20;
 
-  const due = await getDb()
-    .select({
-      id: invoices.id,
-      ownerId: invoices.ownerId,
-    })
-    .from(invoices)
-    .where(
-      and(
-        inArray(invoices.deliveryStatus, ["pending", "scheduled", "failed"]),
-        or(lte(invoices.deliveryDueAt, now), sql`${invoices.deliveryDueAt} is null`),
-        eq(invoices.status, "authorized"),
-      ),
-    )
-    .limit(limit);
+  const due = await claimDueInvoiceDeliveryJobs({ limit, now });
 
   const results: Array<{ invoiceId: string; ok: boolean; code?: string; message?: string }> = [];
   for (const job of due) {

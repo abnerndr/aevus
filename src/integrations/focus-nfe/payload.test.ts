@@ -107,6 +107,24 @@ describe("buildFocusNfePayload", () => {
     expect(missingAddress.ok).toBe(false);
     if (missingAddress.ok) return;
     expect(missingAddress.code).toBe("DESTINATARIO_ENDERECO");
+
+    const badIbge = buildFocusNfePayload({
+      issuer,
+      recipient: { ...recipient, municipalityCode: "35503" },
+      items: [{
+        description: "X",
+        quantity: 1,
+        unitPriceCents: 100,
+        ncm: "69111010",
+        origin: "0",
+        cfop: "5102",
+        csosn: "102",
+      }],
+      financials: { freightCents: 0, discountCents: 0, totalAmountCents: 100 },
+    });
+    expect(badIbge.ok).toBe(false);
+    if (badIbge.ok) return;
+    expect(badIbge.code).toBe("DESTINATARIO_IBGE");
   });
 
   it("preserves alphanumeric access keys with letters", () => {

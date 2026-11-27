@@ -1,6 +1,7 @@
 import type { NextRequest } from "next/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
+import { authorizationMatchesSecret } from "@/lib/secure-compare";
 import { processDueInvoiceDeliveries } from "@/services/invoices";
 
 /**
@@ -20,7 +21,7 @@ export async function POST(request: NextRequest) {
   }
 
   const auth = request.headers.get("authorization");
-  if (auth !== `Bearer ${secret}`) {
+  if (!authorizationMatchesSecret(auth, secret)) {
     return apiError(
       { code: "NAO_AUTORIZADO", message: "Segredo do worker inválido." },
       { status: 401 },
