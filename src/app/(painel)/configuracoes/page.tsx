@@ -1,8 +1,8 @@
-
 import type { Metadata } from "next";
 
 import { GeneralPreferences } from "@/components/panel/general-preferences";
 import { PageHeading } from "@/components/panel/page-heading";
+import { FeeRulesEditor } from "@/components/products/fee-rules-editor";
 import { requirePanelSession } from "@/lib/auth/session";
 
 export const metadata: Metadata = { title: "Configurações" };
@@ -17,6 +17,7 @@ export default async function ConfiguracoesPage() {
         description="Gerencie as preferências usadas na sua operação."
       />
       <GeneralPreferences sessionId={sessionId} />
+      <FeeRulesEditor sessionId={sessionId} />
     </div>
   );
 }

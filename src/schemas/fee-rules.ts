@@ -59,3 +59,41 @@ export const feeRuleSchema = z.object({ ...feeRuleFields, id: feeRuleIdSchema })
 export type FeeRuleKey = z.infer<typeof feeRuleKeySchema>;
 export type FeeRuleInput = z.infer<typeof feeRuleInputSchema>;
 export type FeeRule = z.infer<typeof feeRuleSchema>;
+
+const percentageInputSchema = z.string()
+  .trim()
+  .regex(/^\d{1,3}(?:[,.]\d{1,2})?$/, "Informe um percentual com até duas casas decimais.")
+  .transform((value) => {
+    const [whole, fraction = ""] = value.split(/[,.]/);
+    return Number(whole) * 100 + Number(fraction.padEnd(2, "0"));
+  })
+  .pipe(rateBpsSchema);
+
+const moneyInputSchema = z.string()
+  .trim()
+  .regex(/^\d+(?:[.,]\d{1,2})?$/, "Informe um valor com até duas casas decimais.")
+  .transform((value) => {
+    const [whole, decimals = ""] = value.replace(",", ".").split(".");
+    return Number(whole) * 100 + Number(decimals.padEnd(2, "0"));
+  })
+  .pipe(amountCentsSchema);
+
+export const feeRuleFormSchema = z.object({
+  channel: marketplaceChannelSchema,
+  listingType: listingTypeSchema,
+  categoryId: z.string().trim().max(128, "Use até 128 caracteres na categoria.")
+    .refine((value) => !value.includes("\0"), "Informe uma categoria válida.")
+    .transform((value) => value || null),
+  commissionPercent: percentageInputSchema,
+  fixedFee: moneyInputSchema,
+  shippingEstimate: moneyInputSchema,
+}).transform(({ channel, listingType, categoryId, commissionPercent, fixedFee, shippingEstimate }) => ({
+  channel,
+  listingType,
+  categoryId,
+  commissionBps: commissionPercent,
+  fixedFeeCents: fixedFee,
+  shippingEstimateCents: shippingEstimate,
+})).pipe(feeRuleInputSchema);
+
+export type FeeRuleFormInput = z.input<typeof feeRuleFormSchema>;

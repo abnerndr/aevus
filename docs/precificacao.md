@@ -5,9 +5,9 @@ A simulação trabalha por unidade. Configure a alíquota estimada e a margem m�
 ## Configurar regras por canal
 
 1. Em desenvolvimento, rode `npm run db:seed` para carregar os exemplos opcionais de Mercado Livre Clássico (`classic`) e Premium (`premium`), Shopee (`standard`) e TikTok Shop (`standard`). As taxas desses exemplos são ilustrativas.
-2. Faça login e consulte `GET /api/regras-de-taxas`. Para consultar só um canal, envie `?channel=mercado_livre`, `?channel=shopee` ou `?channel=tiktok_shop`.
-3. Para personalizar um exemplo, copie o canal, o tipo e a categoria em um POST com os valores que você quer aplicar. Ao salvar pela primeira vez, você recebe o UUID da regra personalizada. Use esse UUID nas próximas edições.
-4. Para voltar a herdar o exemplo, exclua sua regra para aquele canal, tipo e categoria. Regras personalizadas de categoria e regras gerais podem coexistir. Uma regra geral tem `categoryId: null`.
+2. No painel, abra **Configurações** ou o botão **Editar regras** no simulador de produtos. Exemplos aparecem com o selo Exemplo; use **Personalizar** para criar a cópia do vendedor.
+3. Também é possível consultar `GET /api/regras-de-taxas`. Para filtrar um canal, envie `?channel=mercado_livre`, `?channel=shopee` ou `?channel=tiktok_shop`.
+4. Para voltar a herdar o exemplo, exclua a regra personalizada daquele canal, tipo e categoria. Regras personalizadas de categoria e regras gerais podem coexistir. Uma regra geral tem `categoryId: null`.
 
 Para cada canal e tipo de anúncio, o simulador usa primeiro a regra personalizada da categoria e, em seguida, a regra personalizada geral. Na ausência das duas, tenta o exemplo da categoria e depois o exemplo geral. Se não houver cotação aplicável nem regra, a simulação pede a configuração da taxa.
 
