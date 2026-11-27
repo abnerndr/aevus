@@ -304,4 +304,34 @@ describe("suggestPrice", () => {
       belowMinimumMargin: false,
     });
   });
+
+  it("searches past one cent when 50% commission rounding initially misses a 50% margin", () => {
+    expect(suggestPrice({
+      ...mercadoLivre,
+      costPriceCents: 0,
+      taxRateBps: 0,
+      minimumMarginBps: 5000,
+      rule: { ...rule, commissionBps: 5000, fixedFeeCents: 0, shippingEstimateCents: 0 },
+    })).toMatchObject({
+      ok: true,
+      salePriceCents: 2,
+      netProfitCents: 1,
+      belowMinimumMargin: false,
+    });
+  });
+
+  it("uses a rounding window when the target consumes more than the nominal rate remainder", () => {
+    expect(suggestPrice({
+      ...mercadoLivre,
+      costPriceCents: 0,
+      taxRateBps: 0,
+      minimumMarginBps: 10_000,
+      rule: { ...rule, commissionBps: 1, fixedFeeCents: 0, shippingEstimateCents: 0 },
+    })).toMatchObject({
+      ok: true,
+      salePriceCents: 1,
+      netProfitCents: 1,
+      belowMinimumMargin: false,
+    });
+  });
 });

@@ -201,14 +201,21 @@ export function suggestPrice(input: ReversePricingInput & Pick<PricingInput, "qu
 
   const priceBpsRemaining = basisPointsPerUnit - rule.commissionBps - taxRateBps - minimumMarginBps;
   const fixedCosts = costPriceCents + rule.fixedFeeCents + rule.shippingEstimateCents;
-  if (priceBpsRemaining < 0 || (priceBpsRemaining === 0 && fixedCosts > 0)) {
+  if (priceBpsRemaining <= 0) {
+    // Rate rounding repeats every basis-point unit; with a nonpositive remainder,
+    // later windows cannot improve on the first one.
+    const lastPrice = Math.min(maxAmountCents, basisPointsPerUnit);
+    for (let price = 1; price <= lastPrice; price++) {
+      const marketplaceFeeCents = applyRate(price, rule.commissionBps) + rule.fixedFeeCents;
+      const { netProfitCents } = settlement(parsed.data, price, marketplaceFeeCents, rule.shippingEstimateCents);
+      if (!belowMinimumMargin(price, netProfitCents, minimumMarginBps)) {
+        return breakdown(
+          parsed.data, price, estimatedFees(price, rule),
+          rule.shippingEstimateCents, ruleSource(rule),
+        );
+      }
+    }
     return failure("PRECO_SUGERIDO_INVIAVEL");
-  }
-  if (priceBpsRemaining === 0) {
-    return breakdown(
-      parsed.data, 1, estimatedFees(1, rule),
-      rule.shippingEstimateCents, ruleSource(rule),
-    );
   }
 
   // Two rounded rates can shift profit by up to one cent in either direction.
