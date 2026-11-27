@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 
+import { FiscalProfileForm } from "@/components/panel/fiscal-profile-form";
 import { GeneralPreferences } from "@/components/panel/general-preferences";
 import { PageHeading } from "@/components/panel/page-heading";
 import { FeeRulesEditor } from "@/components/products/fee-rules-editor";
@@ -17,6 +18,7 @@ export default async function ConfiguracoesPage() {
         description="Gerencie as preferências usadas na sua operação."
       />
       <GeneralPreferences sessionId={sessionId} />
+      <FiscalProfileForm sessionId={sessionId} />
       <FeeRulesEditor sessionId={sessionId} />
     </div>
   );

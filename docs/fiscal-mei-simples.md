@@ -1,0 +1,53 @@
+# Configuração fiscal (MEI e Simples Nacional)
+
+## O que este cadastro faz
+
+Na página **Configurações**, a seção **Configuração fiscal** guarda o perfil usado na emissão de NF-e modelo 55 para **MEI** ou **Simples Nacional**:
+
+- Regime e CRT automático (MEI = 4, Simples Nacional = 1)
+- CNPJ (numérico ou alfanumérico), razão social e Inscrição Estadual
+- Endereço fiscal com código IBGE do município
+- CFOP e CSOSN padrão configuráveis pelo vendedor ou contador
+- Upload do certificado digital A1 (PKCS#12), validado e criptografado
+
+A **alíquota padrão de imposto** usada nos cálculos de margem continua em **Preferências gerais**. Este formulário não cria um segundo percentual.
+
+## CNPJ alfanumérico
+
+O CNPJ mantém 14 caracteres. Letras maiúsculas são aceitas nas 12 primeiras posições; os dois dígitos verificadores usam o algoritmo oficial com valor ASCII − 48. Exemplos válidos de verificação: `11.222.333/0001-81` e `12.ABC.345/01DE-35`.
+
+## Certificado A1
+
+1. Exporte o certificado A1 em `.pfx` ou `.p12`.
+2. Informe a senha correta do arquivo.
+3. O servidor valida a estrutura do PKCS#12 (senha, presença de chave privada e certificado, tamanho e datas de validade). A extensão do arquivo sozinha não basta.
+4. Certificado e senha são armazenados com AES-256-GCM (`CREDENTIAL_ENCRYPTION_KEY`) e nunca voltam nas respostas GET nem nos logs de sucesso.
+5. A validação local é **estrutural**. A cadeia de confiança da autoridade certificadora é responsabilidade do provedor fiscal na emissão.
+
+Os certificados gerados nos testes automatizados são apenas fixtures. Não use material de teste em produção.
+
+## Focus NFe (pré-requisito da emissão)
+
+Salvar o perfil e o A1 neste aplicativo **não cadastra** a empresa na Focus NFe. A tarefa de emissão (T13) é quem:
+
+- provisiona ou associa o emissor na Focus com o CNPJ e o certificado;
+- usa tokens de homologação/produção por emissor;
+- emite a NF-e e trata webhooks, XML e DANFE.
+
+Até lá, o cadastro local prepara os dados e o certificado, sem prometer registro no provedor.
+
+## API
+
+| Método e rota | Dados |
+| --- | --- |
+| `GET /api/configuracoes/fiscal` | Retorna o perfil do usuário autenticado ou `null`. Inclui metadados do certificado (presença, validade, CNPJ do subject quando disponível), sem bytes nem senha. |
+| `PUT /api/configuracoes/fiscal` | Salva o perfil. Envie `X-Aevus-Session-Id`. Opcionalmente inclua `certificate: { pfxBase64, password }` para atualizar o A1. |
+
+O CRT é derivado do regime no servidor. Respostas de certificado inválido usam códigos como `SENHA_INVALIDA` e `ARQUIVO_INVALIDO` com mensagens em português.
+
+## Reutilizar
+
+- Schemas compartilhados: `@/schemas/fiscal-profile`
+- Serviço: `getFiscalProfile` / `saveFiscalProfile` em `@/lib/fiscal-profile`
+- Validação A1: `validatePkcs12A1` em `@/lib/certificate-a1`
+- CNPJ: `normalizeCnpj` / `isValidCnpj` em `@/lib/cnpj`
