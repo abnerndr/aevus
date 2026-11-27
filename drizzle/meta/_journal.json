@@ -22,6 +22,13 @@
       "when": 1795800000000,
       "tag": "0002_ml_orders_oauth",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1795791705810,
+      "tag": "0003_order_stock_sync",
+      "breakpoints": true
     }
   ]
 }

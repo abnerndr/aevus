@@ -43,6 +43,8 @@ Os mesmos fatos do modal do painel estão em:
 - [Shopee](integracoes/shopee.md)
 - [TikTok Shop](integracoes/tiktok-shop.md)
 
+Pedidos unificados, confirmação de venda e baixa de estoque: veja [Pedidos](pedidos.md).
+
 ## APIs
 
 | Rota | Comportamento |

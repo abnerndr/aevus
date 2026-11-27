@@ -22,7 +22,7 @@ Ao alterar [o schema Drizzle](../src/db/schema.ts), gere a próxima migration co
 | --- | --- |
 | `users`, `sessions`, `user_preferences` | E-mail único sem distinção entre maiúsculas e minúsculas. Sessões persistem o hash do token e sua validade. O tema padrão é `system`. |
 | `stores`, `marketplace_credentials` | Canais `mercado_livre`, `shopee` e `tiktok_shop`. A conta externa pode ser preenchida ao conectar a loja. Cada loja tem até um registro de credenciais. |
-| `products`, `product_listings` | SKU único por usuário. Imagens são URLs. Peso em gramas e dimensões em centímetros. Um anúncio por par produto e loja, com categoria, atributos e metadados de publicação. |
+| `products`, `product_listings` | SKU único por usuário. Imagens são URLs. Peso em gramas e dimensões em centímetros. Um anúncio por par produto e loja, com categoria, atributos e metadados de publicação. Colunas `stock_sync_*` guardam quantidade desejada, versão monotônica e erro/pendência da sincronização de estoque entre canais. |
 | `fee_rules` | Uma regra por usuário, canal, tipo de anúncio e categoria. `categoryId = null` indica a regra geral daquele tipo. O seed insere quatro exemplos com `ownerId = null` e `exampleLabel` preenchido. |
 | `orders`, `order_items` | Pedido externo único por loja e linha externa única por pedido. Itens registram quantidade, preço unitário, custo unitário quando conhecido e produto interno quando mapeado. |
 | `fiscal_profiles`, `invoices` | Um perfil por usuário, com CNPJ textual, endereço e certificado A1 criptografado. Um pedido pode ter várias tentativas de emissão e indicar sua nota ativa com `invoiceId`. |

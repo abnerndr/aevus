@@ -19,6 +19,10 @@ export type ProductListingRecord = {
   estimatedFeeCents: number | null;
   netProfitCents: number | null;
   syncStatus: "pending" | "synced" | "error";
+  stockSyncDesiredQuantity: number | null;
+  stockSyncVersion: number;
+  stockSyncStatus: "pending" | "synced" | "error";
+  stockSyncError: string | null;
 };
 
 function serialize(row: typeof productListings.$inferSelect): ProductListingRecord {
@@ -36,6 +40,10 @@ function serialize(row: typeof productListings.$inferSelect): ProductListingReco
     estimatedFeeCents: row.estimatedFeeCents,
     netProfitCents: row.netProfitCents,
     syncStatus: row.syncStatus,
+    stockSyncDesiredQuantity: row.stockSyncDesiredQuantity,
+    stockSyncVersion: row.stockSyncVersion,
+    stockSyncStatus: row.stockSyncStatus,
+    stockSyncError: row.stockSyncError,
   };
 }
 

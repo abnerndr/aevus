@@ -171,6 +171,12 @@ export const productListings = pgTable(
     estimatedFeeCents: integer("estimated_fee_cents"),
     netProfitCents: integer("net_profit_cents"),
     syncStatus: listingSyncStatus("sync_status").notNull().default("pending"),
+    /** Desired absolute quantity to push to the marketplace; null when never queued. */
+    stockSyncDesiredQuantity: integer("stock_sync_desired_quantity"),
+    /** Monotonic generation — only the latest version may mark synced after a network call. */
+    stockSyncVersion: integer("stock_sync_version").notNull().default(0),
+    stockSyncStatus: listingSyncStatus("stock_sync_status").notNull().default("synced"),
+    stockSyncError: text("stock_sync_error"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -188,7 +194,12 @@ export const productListings = pgTable(
     unique("listings_product_store_key").on(table.productId, table.storeId),
     unique("listings_store_external_item_key").on(table.storeId, table.externalItemId),
     index("listings_owner_idx").on(table.ownerId),
+    index("listings_stock_sync_pending_idx").on(table.ownerId, table.stockSyncStatus),
     check("listings_amounts_nonnegative", sql`${table.salePriceCents} >= 0 AND ${table.estimatedFeeCents} >= 0`),
+    check(
+      "listings_stock_sync_desired_nonnegative",
+      sql`${table.stockSyncDesiredQuantity} IS NULL OR ${table.stockSyncDesiredQuantity} >= 0`,
+    ),
   ],
 );
 
