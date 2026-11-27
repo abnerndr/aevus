@@ -45,6 +45,7 @@ Consulte o [guia do banco de dados](docs/banco-de-dados.md) para migrations e se
 | `src/components/ui/` | Componentes shadcn/ui com primitivas Radix, incluindo Form e Sonner. |
 | `src/components/providers.tsx` | Provedor do TanStack Query e ponto de montagem das notificações. |
 | `src/lib/` | Utilitários compartilhados e testes dos respectivos contratos. |
+| `src/integrations/` | Contrato `MarketplaceAdapter`, stubs por canal e seam de cotação. |
 | `src/db/` | Conexão PostgreSQL, schema Drizzle e comandos de banco. |
 | `drizzle/` | Migrations SQL versionadas, snapshots e histórico do Drizzle Kit. |
 | `docs/` | Guias de desenvolvimento e especificação do produto. |
@@ -58,4 +59,4 @@ npm run typecheck
 npm run build
 ```
 
-O [guia da base do painel](docs/base-do-painel.md) descreve as rotas e o contrato das respostas JSON. O [guia de conta e preferências](docs/conta-e-preferencias.md) explica o cadastro, a configuração de sessão e os percentuais da loja. O [guia de precificação](docs/precificacao.md) explica a simulação, as regras por canal e o contrato de cotações. O [guia de produtos](docs/produtos.md) cobre o CRUD do catálogo, o simulador em tempo real e o editor de regras de taxa.
+O [guia da base do painel](docs/base-do-painel.md) descreve as rotas e o contrato das respostas JSON. O [guia de conta e preferências](docs/conta-e-preferencias.md) explica o cadastro, a configuração de sessão e os percentuais da loja. O [guia de precificação](docs/precificacao.md) explica a simulação, as regras por canal e o contrato de cotações. O [guia de produtos](docs/produtos.md) cobre o CRUD do catálogo, o simulador em tempo real e o editor de regras de taxa. O [guia de integrações](docs/integracoes.md) cobre Minhas Lojas, o contrato `MarketplaceAdapter`, credenciais, logs e os guias por canal.
