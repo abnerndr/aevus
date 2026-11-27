@@ -12,6 +12,9 @@
 | `APP_URL` | Origem canônica do app, por exemplo `https://aevus.seudominio.com.br`. Use o mesmo protocolo e host do domínio cadastrado. |
 | `CREDENTIAL_ENCRYPTION_KEY` | Gere uma vez com `openssl rand -base64 32`. Guarde essa chave junto ao plano de recuperação e preserve seu valor entre deploys. |
 | Variáveis de integração | Preencha as chaves do [modelo de ambiente](../.env.example) à medida que configurar os provedores. O valor inicial de `SHOPEE_API_BASE_URL` aponta para o sandbox. Use `FOCUS_NFE_ENVIRONMENT=homologacao` para testar a emissão fiscal. |
+| `FOCUS_NFE_MASTER_TOKEN` | Token administrativo Focus para cadastrar/atualizar emissores (`/empresas`). Não use para emitir NF-e. |
+| `FOCUS_NFE_WEBHOOK_SECRET` | Segredo do webhook `POST /api/webhooks/focus-nfe`. |
+| `INVOICE_DELIVERY_WORKER_SECRET` | Segredo do worker que processa envio da NF-e autorizada aos marketplaces (inclui atraso de 5 min da Shopee). |
 
 Mantenha as implantações do mesmo ambiente no mesmo serviço Compose para preservar o volume nomeado `postgres_data`. Alterar `POSTGRES_PASSWORD` no Dokploy após inicializar o volume exige atualizar também a senha do usuário no PostgreSQL.
 
@@ -21,6 +24,12 @@ Mantenha as implantações do mesmo ambiente no mesmo serviço Compose para pres
 2. Em **Domains**, selecione **Add Domain**. Informe o domínio e escolha serviço `app`, porta do contêiner `3000` e caminho `/`. Ative HTTPS com Let's Encrypt. [Domínios no Docker Compose](https://docs.dokploy.com/docs/core/docker-compose/domains)
 3. Abra **Preview Compose**. Confira se o Traefik recebeu as regras do domínio e se o serviço `app` ganhou a rede do proxy preservando `database` e `default`. Mantenha `postgres` e `migrate` somente na rede privada `database`. Para esse arranjo, use a configuração padrão do Dokploy com **Isolated Deployments** desativado. A rede interna do arquivo já isola o banco e a rede `default` permite a saída do app para as APIs dos provedores.
 4. Clique em **Deploy**. Abra o domínio em HTTPS e verifique `GET /api/health`. A rota retorna `200` quando o app consulta o banco e `503` quando ele fica indisponível. Confira também o redirecionamento HTTP para HTTPS e aplique o ajuste no Traefik se o servidor ainda aceitar acesso HTTP. [Guia de produção do Dokploy](https://docs.dokploy.com/docs/core/guides/production-hardening#5-traefik--networking)
+
+## Worker de envio de NF-e
+
+O Compose sobe o serviço `invoice-delivery-worker` junto do `app`. Ele chama `POST /api/internal/invoice-delivery` com `INVOICE_DELIVERY_WORKER_SECRET` em intervalo configurável (`INVOICE_DELIVERY_POLL_MS`, padrão 30s). Os jobs ficam no PostgreSQL (`invoices.delivery_status` / `delivery_due_at`), então o atraso de 5 minutos da Shopee e os retries sobrevivem a restart do contêiner. Sem o segredo, o worker não autentica e o app responde `503` na rota interna.
+
+Homologação Focus (`FOCUS_NFE_ENVIRONMENT=homologacao`) **não** envia XML aos marketplaces de produção; o status fica `blocked_homolog` até haver emissão de produção e as flags `*_ALLOW_INVOICE_UPLOAD`.
 
 ## Migrations e dados
 

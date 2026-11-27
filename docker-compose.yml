@@ -45,8 +45,10 @@ services:
       TIKTOK_SHOP_APP_SECRET: ${TIKTOK_SHOP_APP_SECRET:-}
       TIKTOK_SHOP_SERVICE_ID: ${TIKTOK_SHOP_SERVICE_ID:-}
       FOCUS_NFE_TOKEN: ${FOCUS_NFE_TOKEN:-}
+      FOCUS_NFE_MASTER_TOKEN: ${FOCUS_NFE_MASTER_TOKEN:-}
       FOCUS_NFE_ENVIRONMENT: ${FOCUS_NFE_ENVIRONMENT:-homologacao}
       FOCUS_NFE_WEBHOOK_SECRET: ${FOCUS_NFE_WEBHOOK_SECRET:-}
+      INVOICE_DELIVERY_WORKER_SECRET: ${INVOICE_DELIVERY_WORKER_SECRET:-}
     depends_on:
       postgres:
         condition: service_healthy
@@ -60,6 +62,18 @@ services:
       timeout: 5s
       retries: 6
       start_period: 40s
+
+  invoice-delivery-worker:
+    build:
+      context: .
+      target: worker
+    environment:
+      APP_URL: http://app:3000
+      INVOICE_DELIVERY_WORKER_SECRET: ${INVOICE_DELIVERY_WORKER_SECRET:-}
+      INVOICE_DELIVERY_POLL_MS: ${INVOICE_DELIVERY_POLL_MS:-30000}
+    depends_on:
+      app:
+        condition: service_healthy
 
 volumes:
   postgres_data:

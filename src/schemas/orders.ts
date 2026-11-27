@@ -47,6 +47,19 @@ export type OrderDetailItem = {
   productTitle: string | null;
 };
 
+export type OrderInvoiceSummary = {
+  id: string;
+  status: "pending" | "authorized" | "rejected" | "cancelled";
+  statusLabel: string;
+  accessKey: string | null;
+  errorMessage: string | null;
+  deliveryStatus: string;
+  deliveryError: string | null;
+  deliveryDueAt: string | null;
+  hasXml: boolean;
+  hasDanfe: boolean;
+};
+
 export type OrderDetail = OrderListItem & {
   buyer: Record<string, unknown> | null;
   recipient: Record<string, unknown> | null;
@@ -66,4 +79,5 @@ export type OrderDetail = OrderListItem & {
     error: string | null;
     status: "pending" | "synced" | "error";
   }>;
+  invoice: OrderInvoiceSummary | null;
 };

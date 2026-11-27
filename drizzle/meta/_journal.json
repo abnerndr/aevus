@@ -29,6 +29,13 @@
       "when": 1795791705810,
       "tag": "0003_order_stock_sync",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1795900000000,
+      "tag": "0004_focus_nfe_invoices",
+      "breakpoints": true
     }
   ]
 }

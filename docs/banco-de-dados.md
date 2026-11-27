@@ -25,7 +25,7 @@ Ao alterar [o schema Drizzle](../src/db/schema.ts), gere a próxima migration co
 | `products`, `product_listings` | SKU único por usuário. Imagens são URLs. Peso em gramas e dimensões em centímetros. Um anúncio por par produto e loja, com categoria, atributos e metadados de publicação. Colunas `stock_sync_*` guardam quantidade desejada, versão monotônica e erro/pendência da sincronização de estoque entre canais. |
 | `fee_rules` | Uma regra por usuário, canal, tipo de anúncio e categoria. `categoryId = null` indica a regra geral daquele tipo. O seed insere quatro exemplos com `ownerId = null` e `exampleLabel` preenchido. |
 | `orders`, `order_items` | Pedido externo único por loja e linha externa única por pedido. Itens registram quantidade, preço unitário, custo unitário quando conhecido e produto interno quando mapeado. |
-| `fiscal_profiles`, `invoices` | Um perfil por usuário, com CNPJ textual, endereço e certificado A1 criptografado. Um pedido pode ter várias tentativas de emissão e indicar sua nota ativa com `invoiceId`. |
+| `fiscal_profiles`, `focus_issuers`, `invoices` | Perfil fiscal + A1 criptografado; emissor Focus por CNPJ com token de emissão criptografado; notas com `provider_ref` único, status e fila de entrega ao marketplace (`delivery_status`/`delivery_due_at`). |
 | `sync_logs` | Logs por usuário, com loja opcional. Registre resumos próprios para auditoria e filtre credenciais e dados pessoais antes de persistir. |
 
 Use `getDb()` de `@/db/client` nas rotas e serviços do servidor. Restrinja as leituras e escritas dos dados do vendedor pelo `ownerId` obtido da sessão. As chaves estrangeiras compostas também validam o proprietário ao vincular registros. Os serviços preenchem `updatedAt` ao atualizar registros.

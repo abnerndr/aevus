@@ -26,15 +26,15 @@ O CNPJ mantém 14 caracteres. Letras maiúsculas são aceitas nas 12 primeiras p
 
 Os certificados gerados nos testes automatizados são apenas fixtures. Não use material de teste em produção.
 
-## Focus NFe (pré-requisito da emissão)
+## Focus NFe (emissão)
 
-Salvar o perfil e o A1 neste aplicativo **não cadastra** a empresa na Focus NFe. A tarefa de emissão (T13) é quem:
+Salvar o perfil e o A1 neste aplicativo **ainda não** cadastra a empresa na Focus. Na primeira emissão (`Emitir NF-e` em Pedidos), o app:
 
-- provisiona ou associa o emissor na Focus com o CNPJ e o certificado;
-- usa tokens de homologação/produção por emissor;
-- emite a NF-e e trata webhooks, XML e DANFE.
+- provisiona o emissor na Focus com o CNPJ e o certificado (`certificado_especifico=true`);
+- guarda o **token de emissão** daquele CNPJ/ambiente em `focus_issuers` (separado do master token);
+- emite a NF-e, trata webhook, XML/DANFE e agenda o envio ao marketplace.
 
-Até lá, o cadastro local prepara os dados e o certificado, sem prometer registro no provedor.
+Detalhes operacionais: [docs/focus-nfe.md](./focus-nfe.md).
 
 ## API
 

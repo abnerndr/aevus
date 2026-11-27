@@ -117,6 +117,12 @@ export type NormalizedOrderParty = {
   state?: string;
   postalCode?: string;
   country?: string;
+  /** Optional address lines when the channel provides them — never invent. */
+  street?: string;
+  number?: string;
+  neighborhood?: string;
+  complement?: string;
+  municipalityCode?: string;
 };
 
 /**

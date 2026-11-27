@@ -3,7 +3,7 @@ import "server-only";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 
 import { getDb } from "@/db/client";
-import { orderItems, orders, productListings, products, stores } from "@/db/schema";
+import { invoices, orderItems, orders, productListings, products, stores } from "@/db/schema";
 import type { MarketplaceChannel, NormalizedOrder } from "@/integrations/types";
 import type { OrderDetail, OrderListItem, OrderListQuery } from "@/schemas/orders";
 import { computeOrderProfit, profitLabel } from "@/services/order-profit";
@@ -241,6 +241,7 @@ export async function getOrderDetail(
       createdAt: orders.createdAt,
       buyerData: orders.buyerData,
       metadata: orders.metadata,
+      invoiceId: orders.invoiceId,
     })
     .from(orders)
     .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
@@ -248,6 +249,37 @@ export async function getOrderDetail(
     .limit(1);
 
   if (!row) return null;
+
+  let invoice: OrderDetail["invoice"] = null;
+  if (row.invoiceId) {
+    const [invoiceRow] = await getDb()
+      .select()
+      .from(invoices)
+      .where(and(eq(invoices.id, row.invoiceId), eq(invoices.ownerId, ownerId)))
+      .limit(1);
+    if (invoiceRow) {
+      const statusLabel =
+        invoiceRow.status === "authorized"
+          ? "Autorizada"
+          : invoiceRow.status === "rejected"
+            ? "Rejeitada"
+            : invoiceRow.status === "cancelled"
+              ? "Cancelada"
+              : "Processando";
+      invoice = {
+        id: invoiceRow.id,
+        status: invoiceRow.status,
+        statusLabel,
+        accessKey: invoiceRow.accessKey,
+        errorMessage: invoiceRow.errorMessage,
+        deliveryStatus: invoiceRow.deliveryStatus,
+        deliveryError: invoiceRow.deliveryError,
+        deliveryDueAt: invoiceRow.deliveryDueAt?.toISOString() ?? null,
+        hasXml: Boolean(invoiceRow.xmlUrl),
+        hasDanfe: Boolean(invoiceRow.danfeUrl),
+      };
+    }
+  }
 
   const items = await getDb()
     .select({
@@ -354,6 +386,7 @@ export async function getOrderDetail(
         label: profitLabel(profitResult),
         reason: profitResult.reason,
       },
+    invoice,
     stockSyncErrors: stockSyncErrors.map((entry) => ({
       listingId: entry.listingId,
       productId: entry.productId,

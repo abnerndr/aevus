@@ -81,6 +81,7 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
   const [channel, setChannel] = useState("all");
   const [status, setStatus] = useState("all");
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
   const listKey = orderQueryKeys.list(sessionId, channel, status);
   const orders = useQuery({
@@ -147,6 +148,71 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
     onError: (error) => toast.error(apiRequestErrorMessage(error)),
   });
 
+  const emitNfe = useMutation({
+    mutationFn: (orderId: string) => requestApi(
+      `/api/pedidos/${orderId}/emitir-nfe`,
+      {
+        method: "POST",
+        headers: { [sessionIdentityHeader]: sessionId },
+        body: "{}",
+      },
+    ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: orderQueryKeys.all(sessionId) });
+      toast.success("Emissão de NF-e enviada à Focus.");
+    },
+    onError: (error) => toast.error(apiRequestErrorMessage(error)),
+  });
+
+  const emitNfeBatch = useMutation({
+    mutationFn: (orderIds: string[]) => requestApi<{
+      results: Array<{ orderId: string; ok: boolean; message?: string }>;
+      failed: number;
+      total: number;
+    }>(
+      "/api/pedidos/emitir-nfe-lote",
+      {
+        method: "POST",
+        headers: { [sessionIdentityHeader]: sessionId },
+        body: JSON.stringify({ orderIds }),
+      },
+    ),
+    onSuccess: async (data) => {
+      await queryClient.invalidateQueries({ queryKey: orderQueryKeys.all(sessionId) });
+      if (data.failed === 0) {
+        toast.success(`Lote enviado: ${data.total} pedido(s).`);
+      } else {
+        toast.message(`Lote parcial: ${data.total - data.failed} ok, ${data.failed} com falha.`);
+      }
+      setSelectedIds([]);
+    },
+    onError: (error) => toast.error(apiRequestErrorMessage(error)),
+  });
+
+  const retryMarketplaceDelivery = useMutation({
+    mutationFn: (orderId: string) => requestApi(
+      `/api/pedidos/${orderId}/nfe/reenviar-marketplace`,
+      {
+        method: "POST",
+        headers: { [sessionIdentityHeader]: sessionId },
+        body: "{}",
+      },
+    ),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: orderQueryKeys.all(sessionId) });
+      toast.success("Reenvio da NF-e ao marketplace solicitado.");
+    },
+    onError: (error) => toast.error(apiRequestErrorMessage(error)),
+  });
+
+  function toggleSelected(orderId: string) {
+    setSelectedIds((current) => (
+      current.includes(orderId)
+        ? current.filter((id) => id !== orderId)
+        : [...current, orderId]
+    ));
+  }
+
   const statusOptions = [
     { value: "all", label: "Todos os status" },
     ...[...new Set((orders.data ?? []).map((order) => order.status))]
@@ -181,6 +247,13 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
             </SelectGroup>
           </SelectContent>
         </Select>
+        <Button
+          variant="outline"
+          disabled={selectedIds.length === 0 || emitNfeBatch.isPending}
+          onClick={() => emitNfeBatch.mutate(selectedIds)}
+        >
+          Emitir NF-e em lote ({selectedIds.length})
+        </Button>
       </div>
 
       {orders.isError ? (
@@ -211,6 +284,9 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
         <Table>
           <TableHeader>
             <TableRow>
+              <TableHead className="w-10">
+                <span className="sr-only">Selecionar</span>
+              </TableHead>
               <TableHead>Pedido</TableHead>
               <TableHead>Canal</TableHead>
               <TableHead>Status</TableHead>
@@ -223,6 +299,14 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
           <TableBody>
             {orders.data?.map((order) => (
               <TableRow key={order.id}>
+                <TableCell>
+                  <input
+                    type="checkbox"
+                    aria-label={`Selecionar pedido ${order.externalOrderId}`}
+                    checked={selectedIds.includes(order.id)}
+                    onChange={() => toggleSelected(order.id)}
+                  />
+                </TableCell>
                 <TableCell>
                   <div className="font-medium">{order.externalOrderId}</div>
                   <div className="text-xs text-muted-foreground">{order.shopName}</div>
@@ -347,6 +431,62 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
                 </div>
               </div>
 
+              <div>
+                <h3 className="mb-2 font-medium">NF-e</h3>
+                {detail.data.invoice ? (
+                  <div className="space-y-2 text-muted-foreground">
+                    <div>
+                      Status: <Badge>{detail.data.invoice.statusLabel}</Badge>
+                    </div>
+                    {detail.data.invoice.accessKey ? (
+                      <div className="break-all text-xs">
+                        Chave: {detail.data.invoice.accessKey}
+                      </div>
+                    ) : null}
+                    {detail.data.invoice.errorMessage ? (
+                      <Alert variant="destructive">
+                        <AlertTitle>Retorno da SEFAZ</AlertTitle>
+                        <AlertDescription>{detail.data.invoice.errorMessage}</AlertDescription>
+                      </Alert>
+                    ) : null}
+                    {detail.data.invoice.deliveryStatus !== "none" ? (
+                      <div>
+                        Envio ao marketplace: {detail.data.invoice.deliveryStatus}
+                        {detail.data.invoice.deliveryError
+                          ? ` — ${detail.data.invoice.deliveryError}`
+                          : ""}
+                      </div>
+                    ) : null}
+                    <div className="flex flex-wrap gap-2">
+                      {detail.data.invoice.hasXml ? (
+                        <Button asChild size="sm" variant="outline">
+                          <a href={`/api/nfe/${detail.data.invoice.id}/xml`}>Baixar XML</a>
+                        </Button>
+                      ) : null}
+                      {detail.data.invoice.hasDanfe ? (
+                        <Button asChild size="sm" variant="outline">
+                          <a href={`/api/nfe/${detail.data.invoice.id}/danfe`}>Baixar DANFE</a>
+                        </Button>
+                      ) : null}
+                      {detail.data.invoice.status === "authorized"
+                        && detail.data.invoice.deliveryStatus !== "delivered" ? (
+                        <Button
+                          size="sm"
+                          variant="outline"
+                          disabled={retryMarketplaceDelivery.isPending}
+                          onClick={() => retryMarketplaceDelivery.mutate(detail.data!.id)}
+                        >
+                          <RefreshCw data-icon="inline-start" />
+                          Reenviar ao marketplace
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ) : (
+                  <p className="text-muted-foreground">Nenhuma NF-e emitida para este pedido.</p>
+                )}
+              </div>
+
               {detail.data.stockSyncErrors.length > 0 ? (
                 <Alert>
                   <AlertTitle>Sincronização de estoque pendente</AlertTitle>
@@ -379,7 +519,7 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
             <p className="text-sm text-muted-foreground">Carregando…</p>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="flex-wrap gap-2">
             <Button variant="outline" onClick={() => setSelectedId(null)}>Fechar</Button>
             {detail.data?.confirmable ? (
               <Button
@@ -387,6 +527,14 @@ export function OrdersPanel({ sessionId }: { sessionId: string }) {
                 onClick={() => detail.data && confirmSale.mutate(detail.data.id)}
               >
                 Confirmar venda e baixar estoque
+              </Button>
+            ) : null}
+            {detail.data && detail.data.invoice?.status !== "authorized" ? (
+              <Button
+                disabled={emitNfe.isPending}
+                onClick={() => detail.data && emitNfe.mutate(detail.data.id)}
+              >
+                Emitir NF-e
               </Button>
             ) : null}
           </DialogFooter>

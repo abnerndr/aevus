@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import {
+  boolean,
   check,
   foreignKey,
   index,
@@ -24,6 +25,14 @@ export const storeStatus = pgEnum("store_status", ["pending", "connected", "disc
 export const listingSyncStatus = pgEnum("listing_sync_status", ["pending", "synced", "error"]);
 export const taxRegime = pgEnum("tax_regime", ["MEI", "SIMPLES_NACIONAL"]);
 export const invoiceStatus = pgEnum("invoice_status", ["pending", "authorized", "rejected", "cancelled"]);
+export const invoiceDeliveryStatus = pgEnum("invoice_delivery_status", [
+  "none",
+  "pending",
+  "scheduled",
+  "delivered",
+  "failed",
+  "blocked_homolog",
+]);
 export const userTheme = pgEnum("user_theme", ["system", "light", "dark"]);
 
 export const users = pgTable(
@@ -327,6 +336,16 @@ export const fiscalProfiles = pgTable("fiscal_profiles", {
   updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
 });
 
+export const focusIssuers = pgTable("focus_issuers", {
+  ownerId: uuid("owner_id").primaryKey().references(() => users.id, { onDelete: "cascade" }),
+  focusCompanyId: text("focus_company_id").notNull(),
+  cnpj: text("cnpj").notNull(),
+  environment: text("environment").notNull(),
+  emissionTokenEnc: text("emission_token_enc").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+});
+
 export const invoices = pgTable(
   "invoices",
   {
@@ -341,6 +360,11 @@ export const invoices = pgTable(
     xmlUrl: text("xml_url"),
     danfeUrl: text("danfe_url"),
     errorMessage: text("error_message"),
+    deliveryStatus: invoiceDeliveryStatus("delivery_status").notNull().default("none"),
+    deliveryDueAt: timestamp("delivery_due_at", { withTimezone: true }),
+    deliveryAttempts: integer("delivery_attempts").notNull().default(0),
+    deliveryError: text("delivery_error"),
+    cancellationAllowed: boolean("cancellation_allowed"),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },
@@ -352,6 +376,10 @@ export const invoices = pgTable(
     }).onDelete("cascade"),
     unique("invoices_id_order_owner_key").on(table.id, table.orderId, table.ownerId),
     index("invoices_owner_order_idx").on(table.ownerId, table.orderId),
+    uniqueIndex("invoices_owner_provider_ref_key")
+      .on(table.ownerId, table.providerRef)
+      .where(sql`${table.providerRef} is not null`),
+    index("invoices_delivery_due_idx").on(table.deliveryStatus, table.deliveryDueAt),
   ],
 );
 

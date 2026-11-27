@@ -52,15 +52,22 @@ Depósitos gerenciados pelo provedor continuam exigindo metadados corretos no an
 
 ## Cancelamentos e devoluções
 
-T11 **não** restaura estoque automaticamente quando o status muda para cancelado/devolvido. Status de cancelamento/retorno conhecidos (ex.: ML `cancelled`, Shopee `CANCELLED`/`IN_CANCEL`, TikTok `CANCELLED`) apenas impedem nova confirmação de venda. A reposição de inventário após cancelamento/devolução fica para o fluxo fiscal/operacional (T13+) para não reintroduzir estoque sem regra de negócio explícita.
+T11 **não** restaura estoque automaticamente quando o status muda para cancelado/devolvido. Status de cancelamento/retorno conhecidos (ex.: ML `cancelled`, Shopee `CANCELLED`/`IN_CANCEL`, TikTok `CANCELLED`) apenas impedem nova confirmação de venda. A reposição de inventário após cancelamento/devolução fica para o fluxo fiscal/operacional futuro para não reintroduzir estoque sem regra de negócio explícita.
+
+## NF-e
+
+No detalhe do pedido: **Emitir NF-e**, status (processando/autorizada/rejeitada), mensagens da SEFAZ em português, links de XML/DANFE e **Reenviar ao marketplace**. Há emissão em lote na lista. A referência Focus (`provider_ref`) é gravada antes da chamada; timeout ambíguo consulta a mesma ref. Homologação Focus não sobe XML aos marketplaces de produção. Guia completo: [focus-nfe.md](./focus-nfe.md).
 
 ## APIs
 
 | Rota | Comportamento |
 | --- | --- |
 | `GET /api/pedidos?channel=&status=` | Lista padronizada; devolve `x-aevus-session-id`. |
-| `GET /api/pedidos/:id` | Detalhe com itens, partes, lucro e erros de sync. |
+| `GET /api/pedidos/:id` | Detalhe com itens, partes, lucro, NF-e e erros de sync. |
 | `POST /api/pedidos/:id/confirmar-venda` | Exige identidade de sessão; claim + baixa + fila de sync. |
 | `POST /api/pedidos/sincronizar-estoque` | Body `{ listingId? }`: retry de um anúncio ou flush dos pendentes. |
+| `POST /api/pedidos/:id/emitir-nfe` | Emite NF-e modelo 55 via Focus (sessão + identidade). |
+| `POST /api/pedidos/emitir-nfe-lote` | Body `{ orderIds }`; preserva falha por pedido. |
+| `POST /api/pedidos/:id/nfe/reenviar-marketplace` | Retry manual do envio da NF-e autorizada. |
 
 Importação continua nas rotas por canal (`…/importar-pedidos` e webhook ML), sempre via `upsertNormalizedOrder`.
