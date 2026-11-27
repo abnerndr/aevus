@@ -2,9 +2,11 @@ import { ArrowRight, FileText, Package, ShoppingBag } from "lucide-react";
 import type { Metadata } from "next";
 import Link from "next/link";
 
+import { DashboardSummaryPanel } from "@/components/dashboard/dashboard-summary";
 import { PageHeading } from "@/components/panel/page-heading";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { requirePanelSession } from "@/lib/auth/session";
 
 export const metadata: Metadata = { title: "Dashboard" };
 
@@ -29,13 +31,16 @@ const shortcuts = [
   },
 ];
 
-export default function DashboardPage() {
+export default async function DashboardPage() {
+  const { id: sessionId } = await requirePanelSession();
+
   return (
     <div className="space-y-8">
       <PageHeading
         title="Dashboard"
-        description="Acompanhe o catálogo, os pedidos e as notas fiscais de suas lojas."
+        description="Acompanhe faturamento, taxas, lucro estimado, NF-e pendentes e estoque baixo."
       />
+      <DashboardSummaryPanel sessionId={sessionId} />
       <section className="relative isolate overflow-hidden rounded-2xl bg-[#163b32] px-6 py-8 text-white sm:px-9 sm:py-10">
         <div aria-hidden="true" className="dashboard-pattern absolute inset-y-0 right-0 -z-10 w-2/3" />
         <div className="max-w-lg">

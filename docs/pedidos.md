@@ -10,7 +10,7 @@ O lucro só é exibido como **Lucro real** quando a taxa do marketplace (`market
 
 Se a taxa ou o custo for `null`, a interface mostra **Lucro indisponível** com o motivo. Valores nulos **não** viram zero.
 
-O custo unitário é fotografado no item do pedido (histórico para o dashboard T14). Datas `providerCreatedAt` / `providerUpdatedAt` do canal são preservadas.
+O custo unitário é fotografado no item do pedido (histórico para o [dashboard](./dashboard.md)). Datas `providerCreatedAt` / `providerUpdatedAt` do canal são preservadas e alimentam o filtro de período do resumo.
 
 ## Confirmar venda
 

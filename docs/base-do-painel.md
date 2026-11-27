@@ -17,7 +17,7 @@ As páginas reservam espaço para os módulos que serão implementados nas próx
 
 ## Componentes e formulários
 
-A pasta `src/components/ui/` contém Button, Input, Form, Card, Table, Dialog, Tabs, Badge e Sonner. Os componentes de base vêm do registro Radix Nova. O Form vem do registro oficial New York v4 e integra React Hook Form.
+A pasta `src/components/ui/` contém Button, Input, Form, Card, Table, Dialog, Tabs, Badge, Skeleton e Sonner. Os componentes de base vêm do registro Radix Nova. O Form vem do registro oficial New York v4 e integra React Hook Form. O resumo da home está em [dashboard.md](./dashboard.md).
 
 Para implementar um formulário validado em tempo real, defina o schema Zod em um módulo compartilhado, use `zodResolver(schema)` com `useForm({ mode: "onChange" })` no cliente e reaproveite o mesmo schema na rota da API. Escreva as mensagens de validação em português. Use `toast` do pacote `sonner` para as notificações.
 
