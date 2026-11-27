@@ -2,7 +2,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { BookOpen, Loader2, PlugZap, ShieldAlert } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -114,13 +114,21 @@ function ChannelCard({
   const connectMutation = useMutation({
     mutationFn: async () => {
       setPendingAction("connect");
-      return requestApi<{ started: true }>(`/api/integracoes/${channel.channel}/conectar`, {
-        method: "POST",
-        headers: { [sessionIdentityHeader]: sessionId },
-        body: "{}",
-      });
+      return requestApi<{ started: true; authorizationUrl?: string }>(
+        `/api/integracoes/${channel.channel}/conectar`,
+        {
+          method: "POST",
+          headers: { [sessionIdentityHeader]: sessionId },
+          body: "{}",
+        },
+      );
     },
-    onSuccess: () => {
+    onSuccess: (data) => {
+      if (data.authorizationUrl) {
+        toast.success("Redirecionando para autorizar no Mercado Livre…");
+        window.location.assign(data.authorizationUrl);
+        return;
+      }
       toast.success("Conexão iniciada.");
       void queryClient.invalidateQueries({ queryKey: integrationQueryKeys.all(sessionId) });
     },
@@ -237,6 +245,22 @@ export function IntegrationsPanel({ sessionId }: { sessionId: string }) {
         headers: { [sessionIdentityHeader]: sessionId },
       }),
   });
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const params = new URLSearchParams(window.location.search);
+    const ml = params.get("ml");
+    if (!ml) return;
+    if (ml === "connected") {
+      toast.success("Mercado Livre conectado com sucesso.");
+    } else if (ml === "error") {
+      toast.error("Não foi possível concluir a autorização do Mercado Livre. Veja os logs.");
+    }
+    params.delete("ml");
+    params.delete("reason");
+    const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}`;
+    window.history.replaceState({}, "", next);
+  }, []);
 
   if (query.isPending) {
     return (

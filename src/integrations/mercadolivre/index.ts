@@ -1,4 +1,20 @@
-import { createUnavailableAdapter } from "../unavailable";
+import { createMercadoLivreAdapter } from "./adapter";
 
-/** Concrete OAuth/API adapter lands in T08. */
-export const mercadoLivreAdapter = createUnavailableAdapter("mercado_livre");
+/** Concrete Mercado Livre OAuth/API adapter (T08). */
+export const mercadoLivreAdapter = createMercadoLivreAdapter();
+
+export { createMercadoLivreAdapter } from "./adapter";
+export { getMercadoLivreConfig, isMercadoLivreConfigured } from "./config";
+export { createMercadoLivreClient } from "./client";
+export { defaultMlTransport } from "./http";
+export type { MlHttpTransport, MlHttpRequest, MlHttpResponse } from "./http";
+export {
+  normalizeMercadoLivreOrder,
+  parseOrdersNotificationResource,
+  ORDERS_RESOURCE_PATTERN,
+} from "./normalize-order";
+export {
+  extractNfeAccessKeyFromXml,
+  isAuthorizedNfeProcXml,
+  normalizeNfeAccessKey,
+} from "./invoice-xml";

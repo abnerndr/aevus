@@ -23,35 +23,36 @@ export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
       "Autorize o aplicativo Aevus na sua conta vendedor para sincronizar anúncios, estoque, pedidos e notas fiscais.",
     prerequisites: [
       "Conta vendedor ativa no Mercado Livre Brasil (MLB).",
-      "Aplicativo criado no portal de desenvolvedores com redirect URI exatamente igual ao configurado no Aevus.",
-      "Acesso ao painel do vendedor para concluir a autorização OAuth.",
+      "Aplicativo criado no portal de desenvolvedores com APP_ID e CLIENT_SECRET no servidor (ML_APP_ID / ML_CLIENT_SECRET).",
+      "Redirect URI exatamente igual a {APP_URL}/api/integracoes/mercado_livre/callback.",
+      "Webhook orders_v2 em {APP_URL}/api/webhooks/mercado-livre (homologação ao vivo).",
     ],
     permissions: [
       "Leitura e escrita de anúncios e estoque.",
       "Leitura de pedidos e envios (incluindo identificadores de shipment).",
-      "Envio de XML de NF-e para shipments com invoice_pending.",
-      "Consulta de preços/comissões do anúncio.",
+      "Envio de XML de NF-e para shipments com invoice_pending (produção; não use XML de homologação Focus).",
+      "Consulta de preços/comissões do anúncio (listing_prices).",
     ],
     steps: [
       {
-        title: "Prepare o aplicativo",
+        title: "Crie o app e copie as credenciais",
         detail:
-          "No portal de desenvolvedores do Mercado Livre, confirme o redirect URI e as permissões acima. Guarde o client id/secret apenas no servidor.",
+          "No portal de desenvolvedores, registre o app, copie APP_ID e CLIENT_SECRET para o servidor e configure o redirect URI idêntico ao callback do Aevus.",
       },
       {
-        title: "Inicie Conectar Loja",
+        title: "Configure notificações",
         detail:
-          "No card Mercado Livre, use Conectar Loja. O fluxo OAuth abrirá a autorização oficial com state de uso único vinculado à sua sessão.",
+          "Aponte o webhook para /api/webhooks/mercado-livre com o tópico orders_v2. Em testes locais usamos mocks; a homologação ao vivo exige URL pública HTTPS.",
       },
       {
-        title: "Conclua a autorização",
+        title: "Conectar Loja",
         detail:
-          "Após autorizar, o Aevus troca o código por tokens, criptografa as credenciais e marca a loja como conectada. Tokens de refresh são rotacionados e persistidos de forma atômica.",
+          "No card Mercado Livre, use Conectar Loja. O OAuth abre a autorização oficial com state de uso único (usuário, sessão, canal e expiração).",
       },
       {
-        title: "Teste a conexão",
+        title: "Conclua e teste",
         detail:
-          "Use Testar Conexão para validar o token sem marcar sucesso falso. Em caso de erro, leia a mensagem em português e o log da sincronização.",
+          "Após autorizar, os tokens são criptografados e a loja fica Conectada. Use Testar Conexão; depois publique o primeiro anúncio em Editar produto.",
       },
     ],
     docsPath: "/docs/integracoes/mercado-livre.md",

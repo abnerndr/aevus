@@ -43,6 +43,7 @@ import {
 import { FeeRulesEditor } from "./fee-rules-editor";
 import { centsToInput } from "./format";
 import { PricingSimulator } from "./pricing-simulator";
+import { PublishMercadoLivre } from "./publish-mercado-livre";
 import { feeRuleQueryKeys, preferencesQueryKey, productQueryKeys } from "./product-query";
 
 const emptyProduct: ProductFormInput = {
@@ -316,6 +317,7 @@ function ProductFields({
           minimumMarginBps={preferences.data?.minimumMarginBps ?? 0}
           onOpenFeeRules={() => setFeeRulesOpen(true)}
           rules={rules.data ?? []}
+          sessionId={sessionId}
           stores={stores}
           taxRateBps={preferences.data?.defaultTaxRateBps ?? 0}
           values={{
@@ -327,6 +329,14 @@ function ProductFields({
             heightCm: watched[5] ?? "",
           }}
         />
+        {productId ? (
+          <PublishMercadoLivre
+            defaultSalePrice={watched[1] ?? ""}
+            productId={productId}
+            sessionId={sessionId}
+            stores={stores}
+          />
+        ) : null}
       </div>
 
       <Dialog onOpenChange={setFeeRulesOpen} open={feeRulesOpen}>

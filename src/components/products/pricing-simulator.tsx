@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import { useMemo, useState } from "react";
+import { toast } from "sonner";
 
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
@@ -26,9 +27,12 @@ import {
 } from "@/components/ui/select";
 import { Separator } from "@/components/ui/separator";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { apiRequestErrorMessage, requestApi } from "@/lib/api-request";
+import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import type { FeeRule } from "@/schemas/fee-rules";
+import type { MarketplaceFeeQuote } from "@/schemas/pricing";
 import type { ConnectedStore } from "@/schemas/products";
-import { Store } from "lucide-react";
+import { Loader2, Store } from "lucide-react";
 
 import {
   createPricingSimulation,
@@ -59,6 +63,7 @@ type PricingSimulatorProps = {
   values: PricingSimulatorValues;
   taxRateBps: number;
   minimumMarginBps: number;
+  sessionId?: string;
   onOpenFeeRules?: () => void;
 };
 
@@ -68,6 +73,7 @@ export function PricingSimulator({
   values,
   taxRateBps,
   minimumMarginBps,
+  sessionId,
   onOpenFeeRules,
 }: PricingSimulatorProps) {
   const [storeId, setStoreId] = useState(stores[0]?.id ?? "");
@@ -80,6 +86,9 @@ export function PricingSimulator({
   const [logisticType, setLogisticType] = useState("");
   const [shippingMode, setShippingMode] = useState("");
   const [taxRegime, setTaxRegime] = useState<"MEI" | "SIMPLES_NACIONAL">("SIMPLES_NACIONAL");
+  const [liveQuote, setLiveQuote] = useState<MarketplaceFeeQuote | null>(null);
+  const [quoteLoading, setQuoteLoading] = useState(false);
+  const [quoteError, setQuoteError] = useState<string | null>(null);
 
   const selectedStore = stores.find((store) => store.id === storeId) ?? stores[0];
   const suggestions = selectedStore
@@ -106,6 +115,7 @@ export function PricingSimulator({
       taxRegime,
       taxRateBps,
       minimumMarginBps,
+      quote: liveQuote ?? undefined,
     }),
     [
       stores,
@@ -122,8 +132,51 @@ export function PricingSimulator({
       taxRegime,
       taxRateBps,
       minimumMarginBps,
+      liveQuote,
     ],
   );
+
+  async function fetchLiveQuote() {
+    if (!sessionId || !selectedStore || selectedStore.channel !== "mercado_livre") return;
+    const sale = values.salePrice.trim().replace(",", ".");
+    if (!/^\d+(?:\.\d{1,2})?$/.test(sale)) {
+      toast.error("Informe um preço de venda válido antes de cotar na API.");
+      return;
+    }
+    const [whole, decimals = ""] = sale.split(".");
+    const salePriceCents = Number(whole) * 100 + Number(decimals.padEnd(2, "0"));
+    setQuoteLoading(true);
+    setQuoteError(null);
+    try {
+      const data = await requestApi<{ quote: MarketplaceFeeQuote; source: "api" }>(
+        `/api/integracoes/${selectedStore.channel}/cotacao`,
+        {
+          method: "POST",
+          headers: { [sessionIdentityHeader]: sessionId },
+          body: JSON.stringify({
+            storeId: selectedStore.id,
+            salePriceCents,
+            context: {
+              listingType,
+              categoryId: categoryId.trim() || null,
+              storeId: selectedStore.id,
+              logisticType: logisticType.trim() || undefined,
+              shippingMode: shippingMode.trim() || undefined,
+            },
+          }),
+        },
+      );
+      setLiveQuote(data.quote);
+      toast.success("Cotação da API do Mercado Livre aplicada.");
+    } catch (error) {
+      setLiveQuote(null);
+      const message = apiRequestErrorMessage(error);
+      setQuoteError(message);
+      toast.error(message);
+    } finally {
+      setQuoteLoading(false);
+    }
+  }
 
   if (simulation.status === "empty_stores") {
     return (
@@ -162,7 +215,8 @@ export function PricingSimulator({
           <div className="space-y-1">
             <h2 className="text-lg font-semibold">Simulador de taxas</h2>
             <CardDescription>
-              Recalcula localmente enquanto você digita. Sem tarifas ao vivo nesta etapa.
+              Recalcula localmente enquanto você digita. Em lojas Mercado Livre conectadas,
+              busque a cotação oficial da API (com fallback honesto para a regra configurada).
             </CardDescription>
           </div>
           {onOpenFeeRules && (
@@ -192,6 +246,8 @@ export function PricingSimulator({
               onValueChange={(value) => {
                 if (!value) return;
                 setStoreId(value);
+                setLiveQuote(null);
+                setQuoteError(null);
                 const store = stores.find((item) => item.id === value);
                 if (store) {
                   const next = listingTypeSuggestions[store.channel][0];
@@ -214,6 +270,27 @@ export function PricingSimulator({
               </SelectContent>
             </Select>
           </div>
+
+          {sessionId && selectedStore?.channel === "mercado_livre" ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                size="sm"
+                variant="secondary"
+                disabled={quoteLoading}
+                onClick={() => void fetchLiveQuote()}
+              >
+                {quoteLoading ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null}
+                Cotação API Mercado Livre
+              </Button>
+              {liveQuote ? <Badge variant="secondary">API ativa</Badge> : null}
+              {quoteError ? (
+                <p className="text-xs text-muted-foreground">
+                  Fallback: regra configurada. {quoteError}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
 
           <div className="grid gap-2 sm:grid-cols-2">
             <div className="grid gap-2">

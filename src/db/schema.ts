@@ -50,6 +50,27 @@ export const sessions = pgTable(
   (table) => [index("sessions_owner_idx").on(table.ownerId)],
 );
 
+
+export const oauthStates = pgTable(
+  "oauth_states",
+  {
+    id: uuid("id").defaultRandom().primaryKey(),
+    state: text("state").notNull(),
+    ownerId: uuid("owner_id").notNull().references(() => users.id, { onDelete: "cascade" }),
+    sessionId: uuid("session_id").notNull().references(() => sessions.id, { onDelete: "cascade" }),
+    channel: marketplaceChannel("channel").notNull(),
+    storeId: uuid("store_id"),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    consumedAt: timestamp("consumed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [
+    uniqueIndex("oauth_states_state_key").on(table.state),
+    index("oauth_states_owner_idx").on(table.ownerId),
+    index("oauth_states_expires_idx").on(table.expiresAt),
+  ],
+);
+
 export const userPreferences = pgTable(
   "user_preferences",
   {
@@ -205,9 +226,14 @@ export const orders = pgTable(
     buyerData: jsonb("buyer_data").$type<Record<string, unknown>>().notNull(),
     totalAmountCents: integer("total_amount_cents").notNull(),
     marketplaceFeeCents: integer("marketplace_fee_cents"),
+    discountCents: integer("discount_cents"),
+    freightCents: integer("freight_cents"),
     status: text("status").notNull(),
     invoiceId: uuid("invoice_id"),
     stockAppliedAt: timestamp("stock_applied_at", { withTimezone: true }),
+    providerCreatedAt: timestamp("provider_created_at", { withTimezone: true }),
+    providerUpdatedAt: timestamp("provider_updated_at", { withTimezone: true }),
+    metadata: jsonb("metadata").$type<Record<string, unknown>>().notNull().default({}),
     createdAt: timestamp("created_at", { withTimezone: true }).defaultNow().notNull(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
   },

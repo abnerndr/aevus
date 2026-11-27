@@ -2,15 +2,18 @@ import type { NextRequest } from "next/server";
 
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { invalidPayloadResponse, withSession } from "@/lib/auth/route";
+import { getMercadoLivreConfig } from "@/integrations/mercadolivre/config";
 import { getMarketplaceAdapter } from "@/integrations/registry";
 import { unavailableMessage } from "@/integrations/unavailable";
 import { marketplaceChannelSchema } from "@/schemas/fee-rules";
+import { createOAuthState } from "@/services/oauth-states";
+import { upsertPendingStore } from "@/services/stores";
 import { writeSyncLog } from "@/services/sync-logs";
 
 type RouteContext = { params: Promise<{ channel: string }> };
 
 export function POST(request: NextRequest, context: RouteContext) {
-  return withSession(request, async (user) => {
+  return withSession(request, async (user, sessionId) => {
     const { channel: rawChannel } = await context.params;
     const channel = marketplaceChannelSchema.safeParse(rawChannel);
     if (!channel.success) return invalidPayloadResponse();
@@ -29,7 +32,56 @@ export function POST(request: NextRequest, context: RouteContext) {
       return apiError({ code: "ADAPTER_INDISPONIVEL", message }, { status: 503 });
     }
 
-    // Concrete OAuth start is implemented with each provider (T08–T10).
+    if (channel.data === "mercado_livre") {
+      const config = getMercadoLivreConfig();
+      if ("error" in config) {
+        await writeSyncLog({
+          ownerId: user.id,
+          channel: channel.data,
+          action: "connect",
+          status: "error",
+          payloadSummary: { actionId: "connect", status: "misconfigured" },
+          errorDetail: config.error,
+        });
+        return apiError({ code: "ML_NAO_CONFIGURADO", message: config.error }, { status: 503 });
+      }
+
+      const store = await upsertPendingStore({
+        ownerId: user.id,
+        channel: "mercado_livre",
+        shopName: "Mercado Livre",
+      });
+
+      const oauth = await createOAuthState({
+        ownerId: user.id,
+        sessionId,
+        channel: "mercado_livre",
+        storeId: store.id,
+      });
+
+      const authorizationUrl = new URL(`${config.authBaseUrl}/authorization`);
+      authorizationUrl.searchParams.set("response_type", "code");
+      authorizationUrl.searchParams.set("client_id", config.appId);
+      authorizationUrl.searchParams.set("redirect_uri", config.redirectUri);
+      authorizationUrl.searchParams.set("state", oauth.state);
+
+      await writeSyncLog({
+        ownerId: user.id,
+        storeId: store.id,
+        channel: "mercado_livre",
+        action: "connect",
+        status: "pending",
+        payloadSummary: { actionId: "connect", status: "oauth_started" },
+      });
+
+      return apiSuccess({
+        started: true as const,
+        authorizationUrl: authorizationUrl.toString(),
+        storeId: store.id,
+      });
+    }
+
+    // Shopee / TikTok concrete OAuth start lands in T09/T10.
     return apiSuccess({ started: true as const });
   }, { requireSessionIdentity: true });
 }

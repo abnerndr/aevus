@@ -1,4 +1,6 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+vi.mock("server-only", () => ({}));
 
 import { quoteMarketplaceFees } from "./fee-quote-seam";
 import { getChannelGuide } from "./guides";
@@ -6,15 +8,15 @@ import { getMarketplaceAdapter, listMarketplaceAdapters, marketplaceChannels } f
 import type { NormalizedOrder } from "./types";
 
 describe("MarketplaceAdapter contract", () => {
-  it("registers one adapter per channel without inventing availability", () => {
+  it("registers one adapter per channel; ML is available, others remain stubs", () => {
     expect(marketplaceChannels).toEqual(["mercado_livre", "shopee", "tiktok_shop"]);
-    for (const adapter of listMarketplaceAdapters()) {
-      expect(adapter.available).toBe(false);
-      expect(adapter.channel).toBeTruthy();
-    }
+    expect(getMarketplaceAdapter("mercado_livre").available).toBe(true);
+    expect(getMarketplaceAdapter("shopee").available).toBe(false);
+    expect(getMarketplaceAdapter("tiktok_shop").available).toBe(false);
+    expect(listMarketplaceAdapters()).toHaveLength(3);
   });
 
-  it.each(marketplaceChannels)(
+  it.each(["shopee", "tiktok_shop"] as const)(
     "returns actionable unavailable result for %s connect and test",
     async (channel) => {
       const adapter = getMarketplaceAdapter(channel);
@@ -31,6 +33,28 @@ describe("MarketplaceAdapter contract", () => {
       expect(test.ok === false && test.message).toMatch(/guia|integração|disponível/i);
     },
   );
+
+  it("ML connect fails closed with Portuguese message when credentials are missing", async () => {
+    const previousId = process.env.ML_APP_ID;
+    const previousSecret = process.env.ML_CLIENT_SECRET;
+    delete process.env.ML_APP_ID;
+    delete process.env.ML_CLIENT_SECRET;
+
+    const { createMercadoLivreAdapter } = await import("./mercadolivre/adapter");
+    const adapter = createMercadoLivreAdapter();
+    const result = await adapter.connect({
+      authorizationCode: "code",
+      redirectUri: "https://app.example.test/callback",
+      state: "state",
+    });
+    expect(result).toMatchObject({ ok: false, code: "ML_NAO_CONFIGURADO" });
+    expect(result.ok === false && result.message).toMatch(/ML_APP_ID|CLIENT_SECRET|Configure/i);
+
+    if (previousId === undefined) delete process.env.ML_APP_ID;
+    else process.env.ML_APP_ID = previousId;
+    if (previousSecret === undefined) delete process.env.ML_CLIENT_SECRET;
+    else process.env.ML_CLIENT_SECRET = previousSecret;
+  });
 
   it("preserves provider metadata on the normalized order shape", () => {
     const order: NormalizedOrder = {

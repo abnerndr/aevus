@@ -12,7 +12,7 @@ Todos os canais implementam `MarketplaceAdapter` em `src/integrations` com:
 - `fetchOrders`, `uploadInvoice`
 - `testConnection`
 
-Pastas plugáveis: `src/integrations/mercadolivre`, `shopee`, `tiktok-shop`. Enquanto o adapter concreto não existir (T08–T10), `available` permanece `false` e as APIs devolvem `ADAPTER_INDISPONIVEL` com mensagem em português — nunca sucesso simulado.
+Pastas plugáveis: `src/integrations/mercadolivre`, `shopee`, `tiktok-shop`. O adapter do **Mercado Livre** (T08) está disponível. Shopee e TikTok Shop (T09–T10) permanecem `available: false` e devolvem `ADAPTER_INDISPONIVEL` com mensagem em português — nunca sucesso simulado.
 
 Pedidos normalizados carregam comprador/destinatário (quando o provedor envia), linhas com IDs estáveis, quantidades/preços, totais/desconto/frete, status e timestamps originais, e `metadata` com campos do provedor (shipment IDs, order_sn/invoice_data, shop_cipher/package/order IDs). Campos desconhecidos não são inventados como `null`.
 
@@ -46,7 +46,11 @@ Os mesmos fatos do modal do painel estão em:
 | Rota | Comportamento |
 | --- | --- |
 | `GET /api/integracoes?logs=1` | Cards públicos + logs do dono; devolve `x-aevus-session-id`. |
-| `POST /api/integracoes/:channel/conectar` | Exige identidade de sessão; hoje 503 se adapter indisponível. |
+| `POST /api/integracoes/:channel/conectar` | Exige identidade de sessão; ML devolve `authorizationUrl` (ou 503 se `ML_APP_ID`/`ML_CLIENT_SECRET` ausentes); outros canais 503 se indisponíveis. |
+| `GET /api/integracoes/mercado_livre/callback` | Consome `state` de uso único, troca o `code`, criptografa tokens e redireciona para Minhas Lojas. |
 | `POST /api/integracoes/:channel/testar` | Exige identidade; valida adapter/credenciais sem fake success. |
+| `POST /api/integracoes/:channel/cotacao` | Cotação ao vivo via fee-quote-seam (ML conectado); falha → use regra configurada. |
+| `POST /api/produtos/:id/publicar` | Publica/vincula anúncio ML a partir do catálogo local. |
+| `POST /api/webhooks/mercado-livre` | Gatilho `orders_v2` (allowlist `/orders/{id}` + fetch canônico). |
 
 Mutações autenticadas exigem origem igual a `APP_URL` e `x-aevus-session-id`.

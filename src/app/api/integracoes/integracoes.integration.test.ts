@@ -108,7 +108,11 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(body.success).toBe(true);
     expect(body.data.channels).toHaveLength(3);
     for (const channel of body.data.channels) {
-      expect(channel.adapterAvailable).toBe(false);
+      if (channel.channel === "mercado_livre") {
+        expect(channel.adapterAvailable).toBe(true);
+      } else {
+        expect(channel.adapterAvailable).toBe(false);
+      }
       expect(channel.status).toBe("disconnected");
       expect(channel.statusLabel).toBe("Desconectado");
       expect(channel.store).toBeNull();
@@ -120,7 +124,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(body.data.logs).toEqual([]);
   });
 
-  it("refuses connect/test as unavailable and records owner-scoped redacted logs", async () => {
+  it("refuses ML connect without server credentials and keeps other channels unavailable", async () => {
     const auth = await account();
     const other = await account();
 
@@ -130,8 +134,8 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     );
     expect(connectResponse.status).toBe(503);
     const connectBody = await connectResponse.json();
-    expect(connectBody.error.code).toBe("ADAPTER_INDISPONIVEL");
-    expect(connectBody.error.message).toMatch(/Mercado Livre/i);
+    expect(connectBody.error.code).toBe("ML_NAO_CONFIGURADO");
+    expect(connectBody.error.message).toMatch(/ML_APP_ID|CLIENT_SECRET|Configure/i);
 
     const testResponse = await testConnection(
       request("/api/integracoes/shopee/testar", { ...auth, method: "POST", body: {} }),
@@ -151,6 +155,35 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     const otherListed = await listIntegrations(request("/api/integracoes?logs=1", other));
     const otherBody = await otherListed.json();
     expect(otherBody.data.logs).toEqual([]);
+  });
+
+  it("starts Mercado Livre OAuth with authorizationUrl when ML credentials are configured", async () => {
+    vi.stubEnv("ML_APP_ID", "app-123");
+    vi.stubEnv("ML_CLIENT_SECRET", "secret-xyz");
+    const auth = await account();
+
+    const connectResponse = await connect(
+      request("/api/integracoes/mercado_livre/conectar", { ...auth, method: "POST", body: {} }),
+      channelParams("mercado_livre"),
+    );
+    expect(connectResponse.status).toBe(200);
+    const body = await connectResponse.json();
+    expect(body.success).toBe(true);
+    expect(body.data.started).toBe(true);
+    expect(body.data.authorizationUrl).toContain("client_id=app-123");
+    expect(body.data.authorizationUrl).toContain("state=");
+    expect(body.data.authorizationUrl).toContain(encodeURIComponent(
+      "https://app.example.test/api/integracoes/mercado_livre/callback",
+    ));
+
+    const listed = await listIntegrations(request("/api/integracoes?logs=1", auth));
+    const listedBody = await listed.json();
+    const ml = listedBody.data.channels.find((c: { channel: string }) => c.channel === "mercado_livre");
+    expect(ml.status).toBe("pending");
+    expect(ml.store).toBeTruthy();
+
+    vi.stubEnv("ML_APP_ID", "");
+    vi.stubEnv("ML_CLIENT_SECRET", "");
   });
 
   it("redacts secrets when writing sync logs through the service", async () => {
