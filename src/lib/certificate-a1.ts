@@ -22,7 +22,8 @@ export type CertificateA1ErrorCode =
   | "CHAVE_AUSENTE"
   | "CERTIFICADO_AUSENTE"
   | "CERTIFICADO_VENCIDO"
-  | "CERTIFICADO_AINDA_NAO_VALIDO";
+  | "CERTIFICADO_AINDA_NAO_VALIDO"
+  | "CNPJ_DIVERGENTE";
 
 export class CertificateA1Error extends Error {
   constructor(

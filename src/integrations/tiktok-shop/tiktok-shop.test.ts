@@ -626,6 +626,58 @@ describe("TikTok normalize helpers", () => {
     expect(missingRequiredAttributes(fields, {})).toHaveLength(1);
     expect(missingRequiredAttributes(fields, { "1000": "Aevus" })).toHaveLength(0);
   });
+
+  it("does not map platform_discount as marketplaceFeeCents; fee stays unknown without commission fields", () => {
+    const normalized = normalizeTikTokOrder({
+      id: "9007199254740993",
+      status: "AWAITING_SHIPMENT",
+      create_time: 1700000000,
+      payment: {
+        total_amount: "50.00",
+        seller_discount: "2.00",
+        platform_discount: "7.50",
+        shipping_fee: "8.00",
+      },
+      line_items: [
+        {
+          id: "line-1",
+          product_id: "prod-1",
+          quantity: 1,
+          sale_price: "50.00",
+        },
+      ],
+    });
+    expect("error" in normalized).toBe(false);
+    if ("error" in normalized) return;
+    expect(normalized.marketplaceFeeCents).toBeUndefined();
+    expect(normalized.discountCents).toBe(200);
+    expect(normalized.freightCents).toBe(800);
+    expect((normalized.metadata.payment as { platform_discount: string }).platform_discount).toBe("7.50");
+  });
+
+  it("maps commission_fee to marketplaceFeeCents when present", () => {
+    const normalized = normalizeTikTokOrder({
+      id: "9007199254740993",
+      status: "AWAITING_SHIPMENT",
+      create_time: 1700000000,
+      payment: {
+        total_amount: "50.00",
+        platform_discount: "7.50",
+        commission_fee: "3.25",
+      },
+      line_items: [
+        {
+          id: "line-1",
+          product_id: "prod-1",
+          quantity: 1,
+          sale_price: "50.00",
+        },
+      ],
+    });
+    expect("error" in normalized).toBe(false);
+    if ("error" in normalized) return;
+    expect(normalized.marketplaceFeeCents).toBe(325);
+  });
 });
 
 describe("TikTok client signing headers", () => {

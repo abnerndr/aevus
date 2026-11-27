@@ -177,6 +177,72 @@ describe.skipIf(!databaseUrl)("fiscal profile API in PostgreSQL", () => {
     expect((await malformed.json()).error.code).toBe("ARQUIVO_INVALIDO");
   });
 
+  it("rejects A1 upload when certificate CNPJ differs from profile CNPJ", async () => {
+    const account = await createAccount();
+    const pfx = buildPkcs12Fixture({ password: "senha-certificado", cnpj: "11222333000181" });
+
+    const mismatch = await PUT(request("configuracoes/fiscal", {
+      method: "PUT",
+      cookie: account.cookie,
+      sessionId: account.sessionId,
+      body: {
+        ...baseProfile,
+        cnpj: "12ABC34501DE35",
+        certificate: {
+          pfxBase64: pfx.toString("base64"),
+          password: "senha-certificado",
+        },
+      },
+    }));
+    expect(mismatch.status).toBe(400);
+    const body = await mismatch.json();
+    expect(body).toMatchObject({
+      success: false,
+      error: { code: "CNPJ_DIVERGENTE" },
+    });
+    expect(body.error.message).toMatch(/CNPJ/i);
+    expect(body.error.message).toMatch(/não confere|diverge|mesmo CNPJ/i);
+
+    const row = await getDb().$client.query(
+      "SELECT 1 FROM fiscal_profiles WHERE owner_id = $1",
+      [account.user.id],
+    );
+    expect(row.rowCount).toBe(0);
+  });
+
+  it("reports structuralValidation inspection_failed when stored A1 cannot be reinspected", async () => {
+    const account = await createAccount();
+    const pfx = buildPkcs12Fixture({ password: "senha-certificado" });
+    const put = await PUT(request("configuracoes/fiscal", {
+      method: "PUT",
+      cookie: account.cookie,
+      sessionId: account.sessionId,
+      body: {
+        ...baseProfile,
+        certificate: {
+          pfxBase64: pfx.toString("base64"),
+          password: "senha-certificado",
+        },
+      },
+    }));
+    expect(put.status).toBe(200);
+
+    await getDb().$client.query(
+      "UPDATE fiscal_profiles SET certificate_a1_enc = $1 WHERE owner_id = $2",
+      ["v1.corrompido.nao-e-ciphertext-valido", account.user.id],
+    );
+
+    const get = await GET(request("configuracoes/fiscal", {
+      cookie: account.cookie,
+      sessionId: account.sessionId,
+    }));
+    expect(get.status).toBe(200);
+    const body = await get.json();
+    expect(body.data.certificate.present).toBe(true);
+    expect(body.data.certificate.structuralValidation).toBe("inspection_failed");
+    expect(JSON.stringify(body)).not.toMatch(/senha-certificado/);
+  });
+
   it("isolates fiscal profiles between owners", async () => {
     const ownerA = await createAccount();
     const ownerB = await createAccount();

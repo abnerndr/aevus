@@ -394,16 +394,34 @@ function FiscalForm({
           <div className="space-y-3">
             <h3 className="text-sm font-semibold">Certificado digital A1</h3>
             {profile?.certificate.present && (
-              <p className="text-sm text-muted-foreground">
-                Certificado estruturalmente válido
-                {profile.certificate.validTo
-                  ? ` até ${new Date(profile.certificate.validTo).toLocaleDateString("pt-BR")}`
-                  : ""}
-                {profile.certificate.subjectCnpj
-                  ? ` · CNPJ no certificado: ${profile.certificate.subjectCnpj}`
-                  : ""}
-                . A cadeia de confiança da AC não é validada neste cadastro.
-              </p>
+              profile.certificate.structuralValidation === "inspection_failed" ? (
+                <Alert variant="destructive">
+                  <AlertTitle>Não foi possível reinspecionar o certificado</AlertTitle>
+                  <AlertDescription>
+                    O arquivo A1 está salvo, mas a validação estrutural falhou nesta leitura.
+                    Reenvie o certificado com a senha correta antes de emitir NF-e.
+                  </AlertDescription>
+                </Alert>
+              ) : profile.certificate.matchesProfileCnpj === false ? (
+                <Alert variant="destructive">
+                  <AlertTitle>CNPJ do certificado diverge do perfil</AlertTitle>
+                  <AlertDescription>
+                    CNPJ no certificado: {profile.certificate.subjectCnpj ?? "não identificado"}.
+                    Envie um A1 emitido para o mesmo CNPJ do perfil fiscal.
+                  </AlertDescription>
+                </Alert>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  Certificado estruturalmente válido
+                  {profile.certificate.validTo
+                    ? ` até ${new Date(profile.certificate.validTo).toLocaleDateString("pt-BR")}`
+                    : ""}
+                  {profile.certificate.subjectCnpj
+                    ? ` · CNPJ no certificado: ${profile.certificate.subjectCnpj}`
+                    : ""}
+                  . A cadeia de confiança da AC não é validada neste cadastro.
+                </p>
+              )
             )}
             <div className="grid gap-5 sm:grid-cols-2">
               <FormItem>

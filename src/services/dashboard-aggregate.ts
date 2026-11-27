@@ -98,7 +98,8 @@ export function isOrderInPeriod(
   return ms >= period.start.getTime() && ms <= period.end.getTime();
 }
 
-const openDeliveryStatuses = new Set(["pending", "scheduled", "failed"]);
+/** Authorized NF-e still not delivered to the marketplace (incl. homolog block). */
+const openDeliveryStatuses = new Set(["pending", "scheduled", "failed", "blocked_homolog"]);
 
 export function aggregateDashboard(input: {
   orders: DashboardOrderRow[];

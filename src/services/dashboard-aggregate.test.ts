@@ -207,6 +207,13 @@ describe("aggregateDashboard", () => {
         deliveryStatus: "pending",
       }),
       order({
+        id: "authorized-blocked-homolog",
+        channel: "tiktok_shop",
+        status: "AWAITING_SHIPMENT",
+        invoiceStatus: "authorized",
+        deliveryStatus: "blocked_homolog",
+      }),
+      order({
         id: "authorized-delivered",
         channel: "shopee",
         status: "SHIPPED",
@@ -225,7 +232,7 @@ describe("aggregateDashboard", () => {
     const summary = aggregateDashboard({ orders, products: [], period });
     expect(summary.pendingInvoices).toEqual({
       awaitingAuthorizationCount: 3,
-      awaitingMarketplaceDeliveryCount: 1,
+      awaitingMarketplaceDeliveryCount: 2,
     });
   });
 

@@ -17,7 +17,7 @@ Só entram status canônicos de venda confirmada (os mesmos de “Confirmar vend
 | Faturamento bruto | Soma de `totalAmountCents` dos pedidos elegíveis no período |
 | Taxas por canal | Soma de `marketplaceFeeCents` conhecidos; pedidos com taxa `null` aparecem como “sem taxa” |
 | Lucro líquido estimado | Soma do lucro só quando taxa **e** custo dos itens são conhecidos; senão o rótulo avisa cobertura incompleta |
-| NF-e pendentes | Pedidos elegíveis sem NF-e autorizada (autorização SEFAZ) vs autorizadas ainda sem entrega ao marketplace |
+| NF-e pendentes | Pedidos elegíveis sem NF-e autorizada (autorização SEFAZ) vs autorizadas ainda sem entrega ao marketplace (`pending` / `scheduled` / `failed` / `blocked_homolog`) |
 | Estoque baixo | Produtos do catálogo com `stock <= 5` (limite fixo documentado na UI) |
 
 Valores nulos de taxa, custo ou imposto **não** viram zero. O lucro do card é sempre rotulado como **estimado**.

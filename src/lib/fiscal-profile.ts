@@ -63,7 +63,7 @@ async function readCertificatePublic(
       validTo: null,
       subjectCnpj: null,
       matchesProfileCnpj: null,
-      structuralValidation: "ok",
+      structuralValidation: "inspection_failed",
       trustChainValidated: false,
       trustChainNote,
     };
@@ -117,6 +117,12 @@ export async function saveFiscalProfile(
   if (certificate) {
     const bytes = decodePfxBase64(certificate.pfxBase64);
     const metadata = validatePkcs12A1(bytes, certificate.password, { expectedCnpj: profile.cnpj });
+    if (metadata.matchesProfileCnpj === false) {
+      throw new CertificateA1Error(
+        "CNPJ_DIVERGENTE",
+        "O CNPJ do certificado A1 não confere com o CNPJ do perfil fiscal. Envie um certificado emitido para o mesmo CNPJ cadastrado.",
+      );
+    }
     const cipher = getCredentialCipher();
     certificateA1Enc = cipher.encrypt(bytes);
     certificatePasswordEnc = cipher.encrypt(certificate.password);

@@ -51,4 +51,11 @@ describe("PKCS#12 A1 structural validation", () => {
     });
     expect(() => validatePkcs12A1(pfx, "senha-a1-teste")).toThrow(/vencid/i);
   });
+
+  it("reports matchesProfileCnpj false when subject CNPJ differs from profile", () => {
+    const pfx = buildPkcs12Fixture({ cnpj: "11222333000181" });
+    const result = validatePkcs12A1(pfx, "senha-a1-teste", { expectedCnpj: "12ABC34501DE35" });
+    expect(result.subjectCnpj).toBe("11222333000181");
+    expect(result.matchesProfileCnpj).toBe(false);
+  });
 });

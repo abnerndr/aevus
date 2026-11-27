@@ -147,7 +147,7 @@ export type FiscalCertificatePublic = {
   validTo: string | null;
   subjectCnpj: string | null;
   matchesProfileCnpj: boolean | null;
-  structuralValidation: "ok" | "absent";
+  structuralValidation: "ok" | "absent" | "inspection_failed";
   trustChainValidated: false;
   trustChainNote: string;
 };

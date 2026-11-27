@@ -189,9 +189,18 @@ export function normalizeTikTokOrder(
     || moneyToCents(asRecord(payment?.shipping_fee)?.amount)
     || moneyToCents(order.shipping_fee);
 
+  // platform_discount is a buyer/platform subsidy, not the seller marketplace fee.
+  // Keep it in metadata.payment only. Map real commission/fee fields when present;
+  // otherwise leave marketplaceFeeCents unknown (null at persist).
   const marketplaceFeeCents =
-    moneyToCents(payment?.platform_discount)
-    || moneyToCents(asRecord(payment?.platform_discount)?.amount);
+    moneyToCents(payment?.commission_fee)
+    || moneyToCents(asRecord(payment?.commission_fee)?.amount)
+    || moneyToCents(payment?.seller_fee)
+    || moneyToCents(asRecord(payment?.seller_fee)?.amount)
+    || moneyToCents(payment?.fee)
+    || moneyToCents(asRecord(payment?.fee)?.amount)
+    || moneyToCents(order.commission_fee)
+    || moneyToCents(order.seller_fee);
 
   const packageIds = collectPackageIds(order);
   const metadata: Record<string, unknown> = {
