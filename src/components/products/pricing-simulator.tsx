@@ -38,7 +38,9 @@ import {
   bpsToPercentInput,
   channelLabels,
   formatCents,
+  formatCommissionPercent,
   formatMarginBps,
+  formatOptionalCents,
   listingTypeSuggestions,
 } from "./format";
 
@@ -324,7 +326,15 @@ export function PricingSimulator({
                 <dd className="font-medium">{formatCents(result.salePriceCents)}</dd>
               </div>
               <div>
-                <dt className="text-muted-foreground">Taxa do canal</dt>
+                <dt className="text-muted-foreground">Comissão (%)</dt>
+                <dd className="font-medium">{formatCommissionPercent(result.commissionBps)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Taxa fixa</dt>
+                <dd className="font-medium">{formatOptionalCents(result.fixedFeeCents)}</dd>
+              </div>
+              <div>
+                <dt className="text-muted-foreground">Taxa do canal (total)</dt>
                 <dd className="font-medium">{formatCents(result.marketplaceFeeCents)}</dd>
               </div>
               <div>

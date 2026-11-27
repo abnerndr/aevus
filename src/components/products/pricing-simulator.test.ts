@@ -2,6 +2,10 @@ import { describe, expect, it } from "vitest";
 
 import type { FeeRule } from "@/schemas/fee-rules";
 
+import {
+  formatCommissionPercent,
+  formatOptionalCents,
+} from "./format";
 import { createPricingSimulation, pricingSourceLabel } from "./pricing-simulator-model";
 
 const store = {
@@ -43,6 +47,17 @@ const baseInput = {
   minimumMarginBps: 3000,
 };
 
+describe("exibição de comissão e taxa fixa no simulador", () => {
+  it("formata comissão % e taxa fixa; null vira estado desconhecido", () => {
+    expect(formatCommissionPercent(1000)).toBe("10%");
+    expect(formatCommissionPercent(1350)).toBe("13,5%");
+    expect(formatCommissionPercent(null)).toBe("—");
+    expect(formatOptionalCents(500)).toBe("R$\u00a05,00");
+    expect(formatOptionalCents(0)).toBe("R$\u00a00,00");
+    expect(formatOptionalCents(null)).toBe("—");
+  });
+});
+
 describe("simulador local de precificação", () => {
   it("usa o motor compartilhado e sinaliza margem abaixo da preferência", () => {
     const simulation = createPricingSimulation(baseInput);
@@ -53,6 +68,9 @@ describe("simulador local de precificação", () => {
     expect(simulation.result).toMatchObject({
       ok: true,
       salePriceCents: 10_000,
+      commissionBps: 1000,
+      commissionCents: 1_000,
+      fixedFeeCents: 500,
       marketplaceFeeCents: 1_500,
       shippingEstimateCents: 500,
       taxEstimateCents: 500,
@@ -129,6 +147,9 @@ describe("simulador local de precificação", () => {
     if (simulation.status !== "ready") return;
     expect(simulation.result).toMatchObject({
       ok: true,
+      commissionBps: null,
+      commissionCents: null,
+      fixedFeeCents: null,
       marketplaceFeeCents: 1_700,
       shippingEstimateCents: 400,
       marketplaceFeeSource: { kind: "api" },

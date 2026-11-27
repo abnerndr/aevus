@@ -23,6 +23,16 @@ export function formatMarginBps(bps: number | null) {
   return bps === null ? "—" : `${percentFormat.format(bps / 100)}%`;
 }
 
+/** Comissão percentual; null = cotação sem breakdown (não inventar %). */
+export function formatCommissionPercent(bps: number | null) {
+  return bps === null ? "—" : `${percentFormat.format(bps / 100)}%`;
+}
+
+/** Taxa fixa ou outro valor em centavos; null = componente desconhecido. */
+export function formatOptionalCents(cents: number | null) {
+  return cents === null ? "—" : formatCents(cents);
+}
+
 export const channelLabels = {
   mercado_livre: "Mercado Livre",
   shopee: "Shopee",
