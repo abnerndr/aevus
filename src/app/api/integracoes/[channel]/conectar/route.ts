@@ -3,6 +3,10 @@ import type { NextRequest } from "next/server";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { invalidPayloadResponse, withSession } from "@/lib/auth/route";
 import { getMercadoLivreConfig } from "@/integrations/mercadolivre/config";
+import {
+  buildShopeeAuthorizationUrl,
+  getShopeeConfig,
+} from "@/integrations/shopee/config";
 import { getMarketplaceAdapter } from "@/integrations/registry";
 import { unavailableMessage } from "@/integrations/unavailable";
 import { marketplaceChannelSchema } from "@/schemas/fee-rules";
@@ -81,7 +85,55 @@ export function POST(request: NextRequest, context: RouteContext) {
       });
     }
 
-    // Shopee / TikTok concrete OAuth start lands in T09/T10.
+    if (channel.data === "shopee") {
+      const config = getShopeeConfig();
+      if ("error" in config) {
+        await writeSyncLog({
+          ownerId: user.id,
+          channel: channel.data,
+          action: "connect",
+          status: "error",
+          payloadSummary: { actionId: "connect", status: "misconfigured" },
+          errorDetail: config.error,
+        });
+        return apiError({ code: "SHOPEE_NAO_CONFIGURADO", message: config.error }, { status: 503 });
+      }
+
+      const store = await upsertPendingStore({
+        ownerId: user.id,
+        channel: "shopee",
+        shopName: "Shopee",
+      });
+
+      const oauth = await createOAuthState({
+        ownerId: user.id,
+        sessionId,
+        channel: "shopee",
+        storeId: store.id,
+      });
+
+      const authorizationUrl = buildShopeeAuthorizationUrl({
+        config,
+        state: oauth.state,
+      });
+
+      await writeSyncLog({
+        ownerId: user.id,
+        storeId: store.id,
+        channel: "shopee",
+        action: "connect",
+        status: "pending",
+        payloadSummary: { actionId: "connect", status: "oauth_started" },
+      });
+
+      return apiSuccess({
+        started: true as const,
+        authorizationUrl,
+        storeId: store.id,
+      });
+    }
+
+    // TikTok concrete OAuth start lands in T10.
     return apiSuccess({ started: true as const });
   }, { requireSessionIdentity: true });
 }

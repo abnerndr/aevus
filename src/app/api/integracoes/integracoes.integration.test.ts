@@ -108,7 +108,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(body.success).toBe(true);
     expect(body.data.channels).toHaveLength(3);
     for (const channel of body.data.channels) {
-      if (channel.channel === "mercado_livre") {
+      if (channel.channel === "mercado_livre" || channel.channel === "shopee") {
         expect(channel.adapterAvailable).toBe(true);
       } else {
         expect(channel.adapterAvailable).toBe(false);
@@ -124,7 +124,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(body.data.logs).toEqual([]);
   });
 
-  it("refuses ML connect without server credentials and keeps other channels unavailable", async () => {
+  it("refuses ML/Shopee connect without server credentials and keeps TikTok unavailable", async () => {
     const auth = await account();
     const other = await account();
 
@@ -137,9 +137,18 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(connectBody.error.code).toBe("ML_NAO_CONFIGURADO");
     expect(connectBody.error.message).toMatch(/ML_APP_ID|CLIENT_SECRET|Configure/i);
 
-    const testResponse = await testConnection(
-      request("/api/integracoes/shopee/testar", { ...auth, method: "POST", body: {} }),
+    const shopeeConnect = await connect(
+      request("/api/integracoes/shopee/conectar", { ...auth, method: "POST", body: {} }),
       channelParams("shopee"),
+    );
+    expect(shopeeConnect.status).toBe(503);
+    const shopeeBody = await shopeeConnect.json();
+    expect(shopeeBody.error.code).toBe("SHOPEE_NAO_CONFIGURADO");
+    expect(shopeeBody.error.message).toMatch(/SHOPEE_PARTNER_ID|PARTNER_KEY|Configure/i);
+
+    const testResponse = await testConnection(
+      request("/api/integracoes/tiktok_shop/testar", { ...auth, method: "POST", body: {} }),
+      channelParams("tiktok_shop"),
     );
     expect(testResponse.status).toBe(503);
 

@@ -63,36 +63,37 @@ export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
     summary:
       "Conecte a loja Shopee Brasil para publicar itens, sincronizar estoque, importar pedidos e enviar NF-e.",
     prerequisites: [
-      "Conta vendedor Shopee Brasil.",
-      "Parceiro Open Platform com partner_id e partner_key configurados no servidor.",
-      "Domínio de callback autorizado no console Shopee.",
+      "CNPJ e Inscrição Estadual ativos no Brasil (conta vendedor Shopee BR).",
+      "App criado na Shopee Open Platform com partner_id e partner_key no servidor (SHOPEE_PARTNER_ID / SHOPEE_PARTNER_KEY).",
+      "Redirect URI exatamente igual a {APP_URL}/api/integracoes/shopee/callback (domínio autorizado no console).",
+      "Defina SHOPEE_SANDBOX=true apenas para o ambiente de testes; produção usa open.shopee.com.br/auth.",
     ],
     permissions: [
       "Autorização de vendedor (auth_type=seller).",
-      "Produto e estoque (incluindo seller_stock).",
-      "Pedidos (order_sn e invoice_data).",
-      "Upload de NF-e (file_type=4) após propagação SERPRO.",
+      "Produto e estoque (incluindo seller_stock e location_id).",
+      "Pedidos (order_sn, descontos, frete do comprador e invoice_data).",
+      "Upload de NF-e multipart (file_type=4) após propagação SERPRO — atraso tratado na T13.",
     ],
     steps: [
       {
-        title: "Configure o parceiro",
+        title: "Reúna CNPJ/IE e crie o app",
         detail:
-          "No Open Platform Shopee Brasil, registre o redirect e confirme o ambiente (produção ou sandbox). Credenciais ficam só no servidor.",
+          "Com CNPJ e Inscrição Estadual, crie o app no Open Platform (sandbox ou produção). Copie partner_id e partner_key só para o servidor.",
       },
       {
-        title: "Inicie Conectar Loja",
+        title: "Configure callback e ambiente",
         detail:
-          "O Aevus abre a autorização oficial com state. O callback devolve code e shop_id; o token é trocado com assinatura pública.",
+          "Autorize o domínio de callback. Produção: open.shopee.com.br/auth. Sandbox: open.sandbox.test-stable.shopee.com.br/auth com SHOPEE_SANDBOX=true.",
       },
       {
-        title: "Persista a loja",
+        title: "Conectar Loja",
         detail:
-          "Access e refresh tokens são criptografados na mesma tabela de credenciais. shop_id fica em externalShopId; dados extras sensíveis usam extras criptografados.",
+          "No card Shopee, use Conectar Loja. O fluxo ecoa o state; o callback devolve code + shop_id; tokens (expire_in) são trocados com assinatura pública HMAC.",
       },
       {
-        title: "Valide com Testar Conexão",
+        title: "Teste, publique e importe",
         detail:
-          "Antes de publicar ou importar pedidos, teste a conexão. Erros aparecem em português com próximos passos.",
+          "Use Testar Conexão, publique em Editar produto (image_id via upload, KG/CM, condição NEW) e Importar pedidos no card da loja.",
       },
     ],
     docsPath: "/docs/integracoes/shopee.md",

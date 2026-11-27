@@ -4,6 +4,7 @@ import { z } from "zod";
 import { apiError, apiSuccess } from "@/lib/api-response";
 import { invalidPayloadResponse, parseJsonBody, withSession } from "@/lib/auth/route";
 import { getMarketplaceAdapter } from "@/integrations/registry";
+import type { MarketplaceChannel } from "@/integrations/types";
 import { getProduct } from "@/services/products";
 import {
   getListingForProductStore,
@@ -15,10 +16,12 @@ import { writeSyncLog } from "@/services/sync-logs";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
+const publishableChannels = new Set<MarketplaceChannel>(["mercado_livre", "shopee"]);
+
 const publishBodySchema = z.strictObject({
   storeId: z.uuid("Informe uma loja válida."),
   listingType: z.string().trim().min(1, "Informe o tipo de anúncio.").max(64),
-  categoryId: z.string().trim().min(1, "Informe a categoria do Mercado Livre.").max(64),
+  categoryId: z.string().trim().min(1, "Informe a categoria do marketplace.").max(64),
   salePriceCents: z.number().int().nonnegative().optional(),
   attributes: z.record(z.string(), z.unknown()).optional(),
   publicationMetadata: z.record(z.string(), z.unknown()).optional(),
@@ -40,29 +43,33 @@ export function POST(request: NextRequest, context: RouteContext) {
     }
 
     const store = await getStoreForOwner(user.id, parsed.data.storeId);
-    if (!store || store.channel !== "mercado_livre") {
+    if (!store || !publishableChannels.has(store.channel)) {
       return apiError(
-        { code: "LOJA_INVALIDA", message: "Selecione uma loja Mercado Livre conectada." },
+        {
+          code: "LOJA_INVALIDA",
+          message: "Selecione uma loja Mercado Livre ou Shopee conectada.",
+        },
         { status: 409 },
       );
     }
     if (store.status !== "connected") {
       return apiError(
-        { code: "LOJA_NAO_CONECTADA", message: "Conecte a loja Mercado Livre antes de publicar." },
+        { code: "LOJA_NAO_CONECTADA", message: "Conecte a loja antes de publicar." },
         { status: 409 },
       );
     }
 
+    const channel = store.channel;
     const credentials = await ensureFreshMarketplaceCredentials({
       ownerId: user.id,
       storeId: store.id,
-      channel: "mercado_livre",
+      channel,
     });
     if (!credentials.ok) {
       await writeSyncLog({
         ownerId: user.id,
         storeId: store.id,
-        channel: "mercado_livre",
+        channel,
         action: "publish_product",
         status: "error",
         payloadSummary: { actionId: "publish_product", status: "credentials_failed" },
@@ -79,10 +86,17 @@ export function POST(request: NextRequest, context: RouteContext) {
       ?? existing?.externalItemId
       ?? undefined;
 
-    const adapter = getMarketplaceAdapter("mercado_livre");
+    const extras = {
+      ...credentials.credentials.extras,
+      ...(store.externalShopId && channel === "shopee"
+        ? { shopId: store.externalShopId }
+        : {}),
+    };
+
+    const adapter = getMarketplaceAdapter(channel);
     const published = await adapter.publishProduct({
       accessToken: credentials.credentials.accessToken,
-      extras: credentials.credentials.extras,
+      extras,
       product: {
         sku: product.sku,
         title: product.title,
@@ -120,7 +134,7 @@ export function POST(request: NextRequest, context: RouteContext) {
       await writeSyncLog({
         ownerId: user.id,
         storeId: store.id,
-        channel: "mercado_livre",
+        channel,
         action: "publish_product",
         status: "error",
         payloadSummary: {
@@ -149,7 +163,7 @@ export function POST(request: NextRequest, context: RouteContext) {
     await writeSyncLog({
       ownerId: user.id,
       storeId: store.id,
-      channel: "mercado_livre",
+      channel,
       action: "publish_product",
       status: "success",
       payloadSummary: {

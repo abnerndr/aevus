@@ -1,7 +1,7 @@
 "use client";
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { BookOpen, Loader2, PlugZap, ShieldAlert } from "lucide-react";
+import { BookOpen, Download, Loader2, PlugZap, ShieldAlert } from "lucide-react";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 
@@ -109,7 +109,7 @@ function ChannelCard({
   sessionId: string;
 }) {
   const queryClient = useQueryClient();
-  const [pendingAction, setPendingAction] = useState<"connect" | "test" | null>(null);
+  const [pendingAction, setPendingAction] = useState<"connect" | "test" | "import" | null>(null);
 
   const connectMutation = useMutation({
     mutationFn: async () => {
@@ -125,7 +125,13 @@ function ChannelCard({
     },
     onSuccess: (data) => {
       if (data.authorizationUrl) {
-        toast.success("Redirecionando para autorizar no Mercado Livre…");
+        const label =
+          channel.channel === "shopee"
+            ? "Shopee"
+            : channel.channel === "mercado_livre"
+              ? "Mercado Livre"
+              : channel.title;
+        toast.success(`Redirecionando para autorizar na ${label}…`);
         window.location.assign(data.authorizationUrl);
         return;
       }
@@ -155,6 +161,33 @@ function ChannelCard({
     onError: (error) => {
       toast.error(apiRequestErrorMessage(error));
       void queryClient.invalidateQueries({ queryKey: integrationQueryKeys.all(sessionId) });
+    },
+    onSettled: () => setPendingAction(null),
+  });
+
+  const importOrdersMutation = useMutation({
+    mutationFn: async () => {
+      setPendingAction("import");
+      if (!channel.store?.id) {
+        throw new Error("Conecte a loja Shopee antes de importar pedidos.");
+      }
+      return requestApi<{ imported: number; created: number }>(
+        "/api/integracoes/shopee/importar-pedidos",
+        {
+          method: "POST",
+          headers: { [sessionIdentityHeader]: sessionId },
+          body: JSON.stringify({ storeId: channel.store.id }),
+        },
+      );
+    },
+    onSuccess: (data) => {
+      toast.success(
+        `Pedidos importados: ${data.imported} (${data.created} novos).`,
+      );
+      void queryClient.invalidateQueries({ queryKey: integrationQueryKeys.all(sessionId) });
+    },
+    onError: (error) => {
+      toast.error(apiRequestErrorMessage(error));
     },
     onSettled: () => setPendingAction(null),
   });
@@ -231,6 +264,22 @@ function ChannelCard({
           {pendingAction === "test" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null}
           Testar Conexão
         </Button>
+        {channel.channel === "shopee" && channel.status === "connected" && channel.store ? (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={pendingAction !== null}
+            onClick={() => importOrdersMutation.mutate()}
+          >
+            {pendingAction === "import" ? (
+              <Loader2 className="animate-spin" data-icon="inline-start" />
+            ) : (
+              <Download data-icon="inline-start" />
+            )}
+            Importar pedidos
+          </Button>
+        ) : null}
         <ChannelGuideDialog channel={channel} />
       </CardFooter>
     </Card>

@@ -44,6 +44,7 @@ import { FeeRulesEditor } from "./fee-rules-editor";
 import { centsToInput } from "./format";
 import { PricingSimulator } from "./pricing-simulator";
 import { PublishMercadoLivre } from "./publish-mercado-livre";
+import { PublishShopee } from "./publish-shopee";
 import { feeRuleQueryKeys, preferencesQueryKey, productQueryKeys } from "./product-query";
 
 const emptyProduct: ProductFormInput = {
@@ -330,12 +331,20 @@ function ProductFields({
           }}
         />
         {productId ? (
-          <PublishMercadoLivre
-            defaultSalePrice={watched[1] ?? ""}
-            productId={productId}
-            sessionId={sessionId}
-            stores={stores}
-          />
+          <>
+            <PublishMercadoLivre
+              defaultSalePrice={watched[1] ?? ""}
+              productId={productId}
+              sessionId={sessionId}
+              stores={stores}
+            />
+            <PublishShopee
+              defaultSalePrice={watched[1] ?? ""}
+              productId={productId}
+              sessionId={sessionId}
+              stores={stores}
+            />
+          </>
         ) : null}
       </div>
 

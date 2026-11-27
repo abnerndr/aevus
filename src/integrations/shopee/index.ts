@@ -1,4 +1,34 @@
-import { createUnavailableAdapter } from "../unavailable";
+import { createShopeeAdapter } from "./adapter";
 
-/** Concrete OAuth/API adapter lands in T09. */
-export const shopeeAdapter = createUnavailableAdapter("shopee");
+/** Concrete Shopee OAuth/API adapter (T09). */
+export const shopeeAdapter = createShopeeAdapter();
+
+export { createShopeeAdapter } from "./adapter";
+export {
+  getShopeeConfig,
+  isShopeeConfigured,
+  buildShopeeAuthorizationUrl,
+} from "./config";
+export { createShopeeClient } from "./client";
+export { defaultShopeeTransport } from "./http";
+export type { ShopeeHttpTransport, ShopeeHttpRequest, ShopeeHttpResponse } from "./http";
+export {
+  buildPublicSignBase,
+  buildShopSignBase,
+  signPublicRequest,
+  signShopRequest,
+  signShopeeBase,
+} from "./sign";
+export { normalizeShopeeOrder } from "./normalize-order";
+export {
+  extractNfeAccessKeyFromXml,
+  isAuthorizedNfeProcXml,
+  normalizeNfeAccessKey,
+} from "./invoice-xml";
+export {
+  missingRequiredAttributes,
+  normalizeCategoryAttributes,
+  buildAttributeList,
+} from "./category-attributes";
+export type { SellerAttributeField } from "./category-attributes";
+export { fetchSafeMediaBytes } from "./media-fetch";
