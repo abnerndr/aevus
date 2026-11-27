@@ -54,4 +54,15 @@ Flags por canal (`ML_ALLOW_INVOICE_UPLOAD`, `SHOPEE_ALLOW_INVOICE_UPLOAD`, `TIKT
 | --- | --- |
 | `POST /api/pedidos/:id/emitir-nfe` | Emite (claim de `provider_ref` antes da Focus) |
 | `POST /api/pedidos/emitir-nfe-lote` | Lote; falhas por pedido são preservadas |
+| `POST /api/pedidos/:id/nfe/cancelar` | Cancela conforme elegibilidade da Focus/SEFAZ (`justificativa`) |
 | `POST /api/pedidos/:id/nfe/reenviar-marketplace` | Retry manual de entrega |
+| `GET /api/nfe/:invoiceId/xml` · `/danfe` | Download com ownership da sessão |
+| `POST /api/webhooks/focus-nfe` | Webhook autenticado + consulta canônica |
+| `POST /api/internal/invoice-delivery` | Tick do worker (Bearer `INVOICE_DELIVERY_WORKER_SECRET`) |
+
+### Worker: startup e retry
+
+1. Compose sobe `invoice-delivery-worker` após o `app` saudável.
+2. Sem `INVOICE_DELIVERY_WORKER_SECRET`, o processo do worker encerra com erro; a rota interna responde `503 WORKER_NAO_CONFIGURADO`.
+3. Cada tick falho (rede/HTTP) é logado; o loop dorme `INVOICE_DELIVERY_POLL_MS` e tenta de novo. Jobs vencidos permanecem no PostgreSQL (`delivery_status` / `delivery_due_at`), inclusive o atraso de 5 minutos da Shopee.
+4. Homologação Focus não envia XML a marketplaces de produção (`blocked_homolog`).

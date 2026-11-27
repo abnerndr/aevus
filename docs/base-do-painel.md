@@ -7,13 +7,14 @@
 | Página | URL |
 | --- | --- |
 | Dashboard | `/` |
-| Produtos | `/produtos` |
+| Produtos | `/produtos`, `/produtos/novo`, `/produtos/:id/editar` |
 | Pedidos | `/pedidos` |
-| Notas Fiscais | `/notas-fiscais` |
+| Notas Fiscais | `/notas-fiscais` (placeholder; emissão no detalhe de pedidos) |
 | Integrações | `/integracoes` |
 | Configurações | `/configuracoes` |
+| Login / Cadastro | `/login`, `/cadastro` |
 
-As páginas reservam espaço para os módulos que serão implementados nas próximas etapas.
+Visão modular: [arquitetura.md](./arquitetura.md).
 
 ## Componentes e formulários
 

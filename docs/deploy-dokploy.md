@@ -27,7 +27,7 @@ Mantenha as implantações do mesmo ambiente no mesmo serviço Compose para pres
 
 ## Worker de envio de NF-e
 
-O Compose sobe o serviço `invoice-delivery-worker` junto do `app`. Ele chama `POST /api/internal/invoice-delivery` com `INVOICE_DELIVERY_WORKER_SECRET` em intervalo configurável (`INVOICE_DELIVERY_POLL_MS`, padrão 30s). Os jobs ficam no PostgreSQL (`invoices.delivery_status` / `delivery_due_at`), então o atraso de 5 minutos da Shopee e os retries sobrevivem a restart do contêiner. Sem o segredo, o worker não autentica e o app responde `503` na rota interna.
+O Compose sobe o serviço `invoice-delivery-worker` junto do `app`. Ele chama `POST /api/internal/invoice-delivery` com `INVOICE_DELIVERY_WORKER_SECRET` em intervalo configurável (`INVOICE_DELIVERY_POLL_MS`, padrão 30s). Os jobs ficam no PostgreSQL (`invoices.delivery_status` / `delivery_due_at`), então o atraso de 5 minutos da Shopee e os retries sobrevivem a restart do contêiner. Sem o segredo, o processo do worker encerra na inicialização e o app responde `503` na rota interna. Falhas pontuais de tick são logadas; o loop retenta no próximo intervalo. Defina o mesmo segredo no serviço `app` e no worker.
 
 Homologação Focus (`FOCUS_NFE_ENVIRONMENT=homologacao`) **não** envia XML aos marketplaces de produção; o status fica `blocked_homolog` até haver emissão de produção e as flags `*_ALLOW_INVOICE_UPLOAD`.
 

@@ -44,4 +44,8 @@ O formato `v1.<nonce>.<tag>.<ciphertext>` usa AES-256-GCM e campos Base64URL. A 
 
 ## Testes com PostgreSQL
 
-Em um banco de testes que já recebeu as migrations, configure `TEST_DATABASE_URL` e execute `npm test`. Os testes de integridade criam dados apenas dentro de transações revertidas ao fim de cada caso. Sem essa variável, a suíte executa os testes unitários.
+Em um banco de testes que já recebeu as migrations, configure `TEST_DATABASE_URL` e execute `npm test`. Os testes de integridade criam dados apenas dentro de transações revertidas ao fim de cada caso; o helper libera (e descarta, se o `ROLLBACK` falhar) o client do pool para não travar `pool.end()`. Sem essa variável, a suíte executa os testes unitários.
+
+## Advisory de desenvolvimento (esbuild / Drizzle Kit)
+
+`npm audit` pode listar um aviso moderado do servidor de desenvolvimento do esbuild 0.18.x puxado pelo `drizzle-kit`. Isso **não** afeta `db:migrate`, `db:seed`, `test` nem o build de produção (`npm audit --omit=dev` = 0). Acompanhe atualizações do Drizzle Kit; não faça downgrade automático. Detalhes em [arquitetura.md](./arquitetura.md).

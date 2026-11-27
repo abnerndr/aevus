@@ -24,8 +24,14 @@ describe.skipIf(!databaseUrl)("PostgreSQL data invariants", () => {
       );
       await test(client, owner, otherOwner);
     } finally {
-      await client.query("ROLLBACK");
-      client.release();
+      let discard = false;
+      try {
+        await client.query("ROLLBACK");
+      } catch {
+        // Conexão pode já estar quebrada; ainda assim libera o client do pool.
+        discard = true;
+      }
+      client.release(discard);
     }
   }
 

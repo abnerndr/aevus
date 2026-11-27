@@ -24,7 +24,7 @@ O CNPJ mantém 14 caracteres. Letras maiúsculas são aceitas nas 12 primeiras p
 4. Certificado e senha são armazenados com AES-256-GCM (`CREDENTIAL_ENCRYPTION_KEY`) e nunca voltam nas respostas GET nem nos logs de sucesso.
 5. A validação local é **estrutural**. A cadeia de confiança da autoridade certificadora é responsabilidade do provedor fiscal na emissão.
 
-Os certificados gerados nos testes automatizados são apenas fixtures. Não use material de teste em produção.
+Os certificados gerados nos testes automatizados (`src/testing/pkcs12-fixture.ts`, senhas como `senha-a1-teste` / `minha senha de teste`) são **fixtures dummy**. Não use material de teste em produção. Não há certificado A1 real nem senha de produção versionados no repositório.
 
 ## Focus NFe (emissão)
 

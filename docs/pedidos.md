@@ -68,6 +68,7 @@ No detalhe do pedido: **Emitir NF-e**, status (processando/autorizada/rejeitada)
 | `POST /api/pedidos/sincronizar-estoque` | Body `{ listingId? }`: retry de um anúncio ou flush dos pendentes. |
 | `POST /api/pedidos/:id/emitir-nfe` | Emite NF-e modelo 55 via Focus (sessão + identidade). |
 | `POST /api/pedidos/emitir-nfe-lote` | Body `{ orderIds }`; preserva falha por pedido. |
+| `POST /api/pedidos/:id/nfe/cancelar` | Cancela NF-e autorizada conforme elegibilidade do provedor. |
 | `POST /api/pedidos/:id/nfe/reenviar-marketplace` | Retry manual do envio da NF-e autorizada. |
 
 Importação continua nas rotas por canal (`…/importar-pedidos` e webhook ML), sempre via `upsertNormalizedOrder`.
