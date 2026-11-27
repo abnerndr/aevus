@@ -12,7 +12,7 @@ Todos os canais implementam `MarketplaceAdapter` em `src/integrations` com:
 - `fetchOrders`, `uploadInvoice`
 - `testConnection`
 
-Pastas plugáveis: `src/integrations/mercadolivre`, `shopee`, `tiktok-shop`. Os adapters de **Mercado Livre** (T08) e **Shopee** (T09) estão disponíveis. TikTok Shop (T10) permanece `available: false` e devolve `ADAPTER_INDISPONIVEL` com mensagem em português — nunca sucesso simulado.
+Pastas plugáveis: `src/integrations/mercadolivre`, `shopee`, `tiktok-shop`. Os adapters de **Mercado Livre** (T08), **Shopee** (T09) e **TikTok Shop** (T10) estão disponíveis (`available: true`) com OAuth, publicação, estoque e importação — nunca sucesso simulado sem adapter.
 
 Pedidos normalizados carregam comprador/destinatário (quando o provedor envia), linhas com IDs estáveis, quantidades/preços, totais/desconto/frete, status e timestamps originais, e `metadata` com campos do provedor (shipment IDs, order_sn/invoice_data, shop_cipher/package/order IDs). Campos desconhecidos não são inventados como `null`.
 
@@ -33,7 +33,7 @@ O simulador de produtos (T06) já aceita `MarketplaceFeeQuote`. Quando um adapte
 3. Passe a cotação para `calculatePricing` / `suggestPrice`.
 4. Se o adapter estiver indisponível ou a cotação falhar, mantenha o fallback das regras configuradas — não invente cotação ao vivo.
 
-A Shopee nesta versão não oferece cotação de taxa via OpenAPI (`SHOPEE_COTACAO_INDISPONIVEL`); o simulador deve usar a regra configurada.
+A Shopee nesta versão não oferece cotação de taxa via OpenAPI (`SHOPEE_COTACAO_INDISPONIVEL`); o TikTok Shop tampouco (`TIKTOK_COTACAO_INDISPONIVEL`). O simulador deve usar a regra configurada nesses canais.
 
 ## Guias por canal
 
@@ -48,14 +48,18 @@ Os mesmos fatos do modal do painel estão em:
 | Rota | Comportamento |
 | --- | --- |
 | `GET /api/integracoes?logs=1` | Cards públicos + logs do dono; devolve `x-aevus-session-id`. |
-| `POST /api/integracoes/:channel/conectar` | Exige identidade de sessão; ML/Shopee devolvem `authorizationUrl` (ou 503 se credenciais ausentes); TikTok 503 se indisponível. |
+| `POST /api/integracoes/:channel/conectar` | Exige identidade de sessão; ML/Shopee/TikTok devolvem `authorizationUrl` (ou 503 se credenciais ausentes). |
 | `GET /api/integracoes/mercado_livre/callback` | Consome `state` de uso único, troca o `code`, criptografa tokens e redireciona para Minhas Lojas. |
 | `GET /api/integracoes/shopee/callback` | Consome `state`, exige `code` + `shop_id`, troca token com assinatura pública e redireciona. |
+| `GET /api/integracoes/tiktok_shop/callback` | Consome `state`, troca `code` com `grant_type=authorized_code`, obtém `shop_cipher` e redireciona. |
 | `GET /api/integracoes/shopee/atributos` | Atributos obrigatórios da categoria (loja conectada). |
+| `GET /api/integracoes/tiktok_shop/atributos` | Atributos obrigatórios da categoria TikTok (v1 BR). |
+| `GET /api/integracoes/tiktok_shop/categorias` | Categorias folha TikTok (v1 BR). |
 | `POST /api/integracoes/shopee/importar-pedidos` | Importa página de pedidos e faz upsert idempotente. |
+| `POST /api/integracoes/tiktok_shop/importar-pedidos` | Importa pedidos TikTok por janela de tempo + upsert compartilhado. |
 | `POST /api/integracoes/:channel/testar` | Exige identidade; valida adapter/credenciais sem fake success. |
-| `POST /api/integracoes/:channel/cotacao` | Cotação ao vivo via fee-quote-seam (ML); Shopee falha honesta → regra configurada. |
-| `POST /api/produtos/:id/publicar` | Publica/vincula anúncio ML ou Shopee a partir do catálogo local. |
+| `POST /api/integracoes/:channel/cotacao` | Cotação ao vivo via fee-quote-seam (ML); Shopee/TikTok falha honesta → regra configurada. |
+| `POST /api/produtos/:id/publicar` | Publica/vincula anúncio ML, Shopee ou TikTok a partir do catálogo local. |
 | `POST /api/webhooks/mercado-livre` | Gatilho `orders_v2` (allowlist `/orders/{id}` + fetch canônico). |
 
 Mutações autenticadas exigem origem igual a `APP_URL` e `x-aevus-session-id`.

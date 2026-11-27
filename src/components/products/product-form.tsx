@@ -45,6 +45,7 @@ import { centsToInput } from "./format";
 import { PricingSimulator } from "./pricing-simulator";
 import { PublishMercadoLivre } from "./publish-mercado-livre";
 import { PublishShopee } from "./publish-shopee";
+import { PublishTikTokShop } from "./publish-tiktok-shop";
 import { feeRuleQueryKeys, preferencesQueryKey, productQueryKeys } from "./product-query";
 
 const emptyProduct: ProductFormInput = {
@@ -339,6 +340,12 @@ function ProductFields({
               stores={stores}
             />
             <PublishShopee
+              defaultSalePrice={watched[1] ?? ""}
+              productId={productId}
+              sessionId={sessionId}
+              stores={stores}
+            />
+            <PublishTikTokShop
               defaultSalePrice={watched[1] ?? ""}
               productId={productId}
               sessionId={sessionId}

@@ -106,34 +106,35 @@ export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
     prerequisites: [
       "Loja TikTok Shop Brasil ativa.",
       "Aplicativo/serviço SELLER no Partner Center (não use fluxo de creator).",
-      "app_key e app_secret apenas no servidor, com redirect autorizado.",
+      "TIKTOK_SHOP_APP_KEY, TIKTOK_SHOP_APP_SECRET e TIKTOK_SHOP_SERVICE_ID apenas no servidor.",
+      "Redirect URI exatamente igual a {APP_URL}/api/integracoes/tiktok_shop/callback.",
     ],
     permissions: [
-      "seller.product.write e leitura de categorias/atributos.",
-      "Atualização de inventário por warehouse (modo incremental).",
+      "seller.product.write e leitura de categorias/atributos (category_version v1 BR).",
+      "Atualização de inventário por warehouse (INCREMENTAL; nunca FBT).",
       "seller.order.info para listagem e detalhe de pedidos.",
-      "seller.fulfillment.basic para upload de invoice XML com shop_cipher.",
+      "seller.fulfillment.basic para upload de invoice XML (package_id + Base64).",
     ],
     steps: [
       {
-        title: "Confirme o serviço SELLER",
+        title: "Crie o app SELLER e ative escopos",
         detail:
-          "No Partner Center, use a autorização de vendedor (service_id). O callback devolve code; a troca usa auth.tiktok-shops.com.",
+          "No Partner Center, cadastre o serviço vendedor, copie app_key/app_secret/service_id e ative os escopos de produto, estoque, pedidos e fulfillment.",
       },
       {
-        title: "Preserve o shop_cipher",
+        title: "Configure o callback",
         detail:
-          "Após conectar, o shop_cipher e demais extras vão criptografados junto das credenciais da loja — sem tabela duplicada por canal.",
+          "Autorize o redirect exatamente como /api/integracoes/tiktok_shop/callback. A autorização usa service_id (não app_key de creator).",
       },
       {
-        title: "Assinatura das chamadas",
+        title: "Conectar Loja",
         detail:
-          "As APIs exigem HMAC-SHA256, timestamp em segundos e x-tts-access-token. O adapter concreto (T10) implementa a assinatura oficial.",
+          "No card TikTok Shop, use Conectar Loja. O callback devolve code; a troca usa grant_type=authorized_code e persiste shop_cipher nos extras criptografados.",
       },
       {
-        title: "Teste antes de operar",
+        title: "Teste, publique e importe",
         detail:
-          "Use Testar Conexão. Enquanto o adapter não estiver liberado, o painel mostra indisponibilidade acionável — nunca sucesso simulado.",
+          "Use Testar Conexão, publique em Editar produto (URI de imagem, warehouse, idempotency_key) e Importar pedidos no card da loja.",
       },
     ],
     docsPath: "/docs/integracoes/tiktok-shop.md",

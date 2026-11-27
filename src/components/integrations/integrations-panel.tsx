@@ -130,7 +130,9 @@ function ChannelCard({
             ? "Shopee"
             : channel.channel === "mercado_livre"
               ? "Mercado Livre"
-              : channel.title;
+              : channel.channel === "tiktok_shop"
+                ? "TikTok Shop"
+                : channel.title;
         toast.success(`Redirecionando para autorizar na ${label}…`);
         window.location.assign(data.authorizationUrl);
         return;
@@ -169,16 +171,17 @@ function ChannelCard({
     mutationFn: async () => {
       setPendingAction("import");
       if (!channel.store?.id) {
-        throw new Error("Conecte a loja Shopee antes de importar pedidos.");
+        throw new Error("Conecte a loja antes de importar pedidos.");
       }
-      return requestApi<{ imported: number; created: number }>(
-        "/api/integracoes/shopee/importar-pedidos",
-        {
-          method: "POST",
-          headers: { [sessionIdentityHeader]: sessionId },
-          body: JSON.stringify({ storeId: channel.store.id }),
-        },
-      );
+      const path =
+        channel.channel === "tiktok_shop"
+          ? "/api/integracoes/tiktok_shop/importar-pedidos"
+          : "/api/integracoes/shopee/importar-pedidos";
+      return requestApi<{ imported: number; created: number }>(path, {
+        method: "POST",
+        headers: { [sessionIdentityHeader]: sessionId },
+        body: JSON.stringify({ storeId: channel.store.id }),
+      });
     },
     onSuccess: (data) => {
       toast.success(
@@ -264,7 +267,9 @@ function ChannelCard({
           {pendingAction === "test" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : null}
           Testar Conexão
         </Button>
-        {channel.channel === "shopee" && channel.status === "connected" && channel.store ? (
+        {(channel.channel === "shopee" || channel.channel === "tiktok_shop")
+        && channel.status === "connected"
+        && channel.store ? (
           <Button
             type="button"
             size="sm"
@@ -298,15 +303,36 @@ export function IntegrationsPanel({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     if (typeof window === "undefined") return;
     const params = new URLSearchParams(window.location.search);
-    const ml = params.get("ml");
-    if (!ml) return;
-    if (ml === "connected") {
-      toast.success("Mercado Livre conectado com sucesso.");
-    } else if (ml === "error") {
-      toast.error("Não foi possível concluir a autorização do Mercado Livre. Veja os logs.");
-    }
-    params.delete("ml");
-    params.delete("reason");
+    const notify = (
+      key: string,
+      successMessage: string,
+      errorMessage: string,
+    ) => {
+      const value = params.get(key);
+      if (!value) return false;
+      if (value === "connected") toast.success(successMessage);
+      else if (value === "error") toast.error(errorMessage);
+      params.delete(key);
+      params.delete("reason");
+      return true;
+    };
+    const changed =
+      notify(
+        "ml",
+        "Mercado Livre conectado com sucesso.",
+        "Não foi possível concluir a autorização do Mercado Livre. Veja os logs.",
+      )
+      || notify(
+        "shopee",
+        "Shopee conectada com sucesso.",
+        "Não foi possível concluir a autorização da Shopee. Veja os logs.",
+      )
+      || notify(
+        "tiktok",
+        "TikTok Shop conectado com sucesso.",
+        "Não foi possível concluir a autorização do TikTok Shop. Veja os logs.",
+      );
+    if (!changed) return;
     const next = `${window.location.pathname}${params.toString() ? `?${params}` : ""}`;
     window.history.replaceState({}, "", next);
   }, []);

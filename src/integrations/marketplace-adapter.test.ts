@@ -8,27 +8,40 @@ import { getMarketplaceAdapter, listMarketplaceAdapters, marketplaceChannels } f
 import type { NormalizedOrder } from "./types";
 
 describe("MarketplaceAdapter contract", () => {
-  it("registers one adapter per channel; ML and Shopee available, TikTok remains stub", () => {
+  it("registers one adapter per channel; ML, Shopee and TikTok available", () => {
     expect(marketplaceChannels).toEqual(["mercado_livre", "shopee", "tiktok_shop"]);
     expect(getMarketplaceAdapter("mercado_livre").available).toBe(true);
     expect(getMarketplaceAdapter("shopee").available).toBe(true);
-    expect(getMarketplaceAdapter("tiktok_shop").available).toBe(false);
+    expect(getMarketplaceAdapter("tiktok_shop").available).toBe(true);
     expect(listMarketplaceAdapters()).toHaveLength(3);
   });
 
-  it("returns actionable unavailable result for tiktok_shop connect and test", async () => {
-    const adapter = getMarketplaceAdapter("tiktok_shop");
-    const connect = await adapter.connect({
+  it("TikTok connect fails closed with Portuguese message when credentials are missing", async () => {
+    const previousKey = process.env.TIKTOK_SHOP_APP_KEY;
+    const previousSecret = process.env.TIKTOK_SHOP_APP_SECRET;
+    const previousService = process.env.TIKTOK_SHOP_SERVICE_ID;
+    delete process.env.TIKTOK_SHOP_APP_KEY;
+    delete process.env.TIKTOK_SHOP_APP_SECRET;
+    delete process.env.TIKTOK_SHOP_SERVICE_ID;
+
+    const { createTikTokShopAdapter } = await import("./tiktok-shop/adapter");
+    const adapter = createTikTokShopAdapter();
+    const result = await adapter.connect({
       authorizationCode: "code",
       redirectUri: "https://app.example.test/callback",
       state: "state",
     });
-    const test = await adapter.testConnection({ accessToken: "token" });
+    expect(result).toMatchObject({ ok: false, code: "TIKTOK_NAO_CONFIGURADO" });
+    expect(result.ok === false && result.message).toMatch(
+      /TIKTOK_SHOP_APP_KEY|APP_SECRET|SERVICE_ID|Configure/i,
+    );
 
-    expect(connect).toMatchObject({ ok: false, code: "ADAPTER_INDISPONIVEL" });
-    expect(test).toMatchObject({ ok: false, code: "ADAPTER_INDISPONIVEL" });
-    expect(connect.ok === false && connect.message).toMatch(/guia|integração|disponível/i);
-    expect(test.ok === false && test.message).toMatch(/guia|integração|disponível/i);
+    if (previousKey === undefined) delete process.env.TIKTOK_SHOP_APP_KEY;
+    else process.env.TIKTOK_SHOP_APP_KEY = previousKey;
+    if (previousSecret === undefined) delete process.env.TIKTOK_SHOP_APP_SECRET;
+    else process.env.TIKTOK_SHOP_APP_SECRET = previousSecret;
+    if (previousService === undefined) delete process.env.TIKTOK_SHOP_SERVICE_ID;
+    else process.env.TIKTOK_SHOP_SERVICE_ID = previousService;
   });
 
   it("Shopee connect fails closed with Portuguese message when credentials are missing", async () => {
@@ -121,7 +134,7 @@ describe("MarketplaceAdapter contract", () => {
     }
   });
 
-  it("fee-quote seam fails closed when adapter is unavailable", async () => {
+  it("fee-quote seam returns honest TikTok fallback when API quote is unavailable", async () => {
     const quote = await quoteMarketplaceFees({
       channel: "tiktok_shop",
       context: {
@@ -133,7 +146,7 @@ describe("MarketplaceAdapter contract", () => {
       accessToken: "token",
     });
 
-    expect(quote).toMatchObject({ ok: false, code: "ADAPTER_INDISPONIVEL" });
+    expect(quote).toMatchObject({ ok: false, code: "TIKTOK_COTACAO_INDISPONIVEL" });
   });
 
   it("fee-quote seam returns honest Shopee fallback when API quote is unavailable", async () => {

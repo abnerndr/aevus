@@ -7,6 +7,10 @@ import {
   buildShopeeAuthorizationUrl,
   getShopeeConfig,
 } from "@/integrations/shopee/config";
+import {
+  buildTikTokShopAuthorizationUrl,
+  getTikTokShopConfig,
+} from "@/integrations/tiktok-shop/config";
 import { getMarketplaceAdapter } from "@/integrations/registry";
 import { unavailableMessage } from "@/integrations/unavailable";
 import { marketplaceChannelSchema } from "@/schemas/fee-rules";
@@ -133,7 +137,63 @@ export function POST(request: NextRequest, context: RouteContext) {
       });
     }
 
-    // TikTok concrete OAuth start lands in T10.
-    return apiSuccess({ started: true as const });
+    if (channel.data === "tiktok_shop") {
+      const config = getTikTokShopConfig();
+      if ("error" in config) {
+        await writeSyncLog({
+          ownerId: user.id,
+          channel: channel.data,
+          action: "connect",
+          status: "error",
+          payloadSummary: { actionId: "connect", status: "misconfigured" },
+          errorDetail: config.error,
+        });
+        return apiError(
+          { code: "TIKTOK_NAO_CONFIGURADO", message: config.error },
+          { status: 503 },
+        );
+      }
+
+      const store = await upsertPendingStore({
+        ownerId: user.id,
+        channel: "tiktok_shop",
+        shopName: "TikTok Shop",
+      });
+
+      const oauth = await createOAuthState({
+        ownerId: user.id,
+        sessionId,
+        channel: "tiktok_shop",
+        storeId: store.id,
+      });
+
+      const authorizationUrl = buildTikTokShopAuthorizationUrl({
+        config,
+        state: oauth.state,
+      });
+
+      await writeSyncLog({
+        ownerId: user.id,
+        storeId: store.id,
+        channel: "tiktok_shop",
+        action: "connect",
+        status: "pending",
+        payloadSummary: { actionId: "connect", status: "oauth_started" },
+      });
+
+      return apiSuccess({
+        started: true as const,
+        authorizationUrl,
+        storeId: store.id,
+      });
+    }
+
+    return apiError(
+      {
+        code: "CANAL_NAO_SUPORTADO",
+        message: "Canal de integração não suportado para conexão OAuth.",
+      },
+      { status: 400 },
+    );
   }, { requireSessionIdentity: true });
 }

@@ -108,11 +108,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(body.success).toBe(true);
     expect(body.data.channels).toHaveLength(3);
     for (const channel of body.data.channels) {
-      if (channel.channel === "mercado_livre" || channel.channel === "shopee") {
-        expect(channel.adapterAvailable).toBe(true);
-      } else {
-        expect(channel.adapterAvailable).toBe(false);
-      }
+      expect(channel.adapterAvailable).toBe(true);
       expect(channel.status).toBe("disconnected");
       expect(channel.statusLabel).toBe("Desconectado");
       expect(channel.store).toBeNull();
@@ -124,7 +120,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(body.data.logs).toEqual([]);
   });
 
-  it("refuses ML/Shopee connect without server credentials and keeps TikTok unavailable", async () => {
+  it("refuses ML/Shopee/TikTok connect without server credentials", async () => {
     const auth = await account();
     const other = await account();
 
@@ -146,15 +142,25 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(shopeeBody.error.code).toBe("SHOPEE_NAO_CONFIGURADO");
     expect(shopeeBody.error.message).toMatch(/SHOPEE_PARTNER_ID|PARTNER_KEY|Configure/i);
 
+    const tiktokConnect = await connect(
+      request("/api/integracoes/tiktok_shop/conectar", { ...auth, method: "POST", body: {} }),
+      channelParams("tiktok_shop"),
+    );
+    expect(tiktokConnect.status).toBe(503);
+    const tiktokBody = await tiktokConnect.json();
+    expect(tiktokBody.error.code).toBe("TIKTOK_NAO_CONFIGURADO");
+    expect(tiktokBody.error.message).toMatch(/TIKTOK_SHOP_APP_KEY|APP_SECRET|SERVICE_ID|Configure/i);
+
     const testResponse = await testConnection(
       request("/api/integracoes/tiktok_shop/testar", { ...auth, method: "POST", body: {} }),
       channelParams("tiktok_shop"),
     );
-    expect(testResponse.status).toBe(503);
+    // Available adapter but no connected store yet.
+    expect(testResponse.status).toBe(409);
 
     const listed = await listIntegrations(request("/api/integracoes?logs=1", auth));
     const listedBody = await listed.json();
-    expect(listedBody.data.logs.length).toBeGreaterThanOrEqual(2);
+    expect(listedBody.data.logs.length).toBeGreaterThanOrEqual(3);
     for (const log of listedBody.data.logs) {
       expect(log.errorDetail).not.toMatch(/Bearer |access_token|Authorization/i);
       expect(log.payloadSummary?.actionId).toBeTruthy();

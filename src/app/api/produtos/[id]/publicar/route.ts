@@ -1,3 +1,5 @@
+import { randomUUID } from "node:crypto";
+
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 
@@ -16,7 +18,11 @@ import { writeSyncLog } from "@/services/sync-logs";
 
 type RouteContext = { params: Promise<{ id: string }> };
 
-const publishableChannels = new Set<MarketplaceChannel>(["mercado_livre", "shopee"]);
+const publishableChannels = new Set<MarketplaceChannel>([
+  "mercado_livre",
+  "shopee",
+  "tiktok_shop",
+]);
 
 const publishBodySchema = z.strictObject({
   storeId: z.uuid("Informe uma loja válida."),
@@ -47,7 +53,7 @@ export function POST(request: NextRequest, context: RouteContext) {
       return apiError(
         {
           code: "LOJA_INVALIDA",
-          message: "Selecione uma loja Mercado Livre ou Shopee conectada.",
+          message: "Selecione uma loja Mercado Livre, Shopee ou TikTok Shop conectada.",
         },
         { status: 409 },
       );
@@ -93,6 +99,21 @@ export function POST(request: NextRequest, context: RouteContext) {
         : {}),
     };
 
+    const mergedMetadata: Record<string, unknown> = {
+      ...(existing?.publicationMetadata ?? {}),
+      ...(parsed.data.publicationMetadata ?? {}),
+      ...(externalItemId ? { externalItemId } : {}),
+    };
+
+    // TikTok create retries must reuse the same shop-unique idempotency_key.
+    if (channel === "tiktok_shop") {
+      const existingKey =
+        typeof mergedMetadata.idempotencyKey === "string"
+          ? mergedMetadata.idempotencyKey.trim()
+          : "";
+      if (!existingKey) mergedMetadata.idempotencyKey = randomUUID();
+    }
+
     const adapter = getMarketplaceAdapter(channel);
     const published = await adapter.publishProduct({
       accessToken: credentials.credentials.accessToken,
@@ -110,11 +131,7 @@ export function POST(request: NextRequest, context: RouteContext) {
         categoryId: parsed.data.categoryId,
         listingType: parsed.data.listingType,
         attributes: parsed.data.attributes ?? existing?.attributes,
-        publicationMetadata: {
-          ...(existing?.publicationMetadata ?? {}),
-          ...(parsed.data.publicationMetadata ?? {}),
-          ...(externalItemId ? { externalItemId } : {}),
-        },
+        publicationMetadata: mergedMetadata,
       },
     });
 
@@ -126,7 +143,7 @@ export function POST(request: NextRequest, context: RouteContext) {
         listingType: parsed.data.listingType,
         categoryId: parsed.data.categoryId,
         attributes: parsed.data.attributes,
-        publicationMetadata: parsed.data.publicationMetadata,
+        publicationMetadata: mergedMetadata,
         salePriceCents: parsed.data.salePriceCents ?? product.basePriceCents,
         externalItemId: existing?.externalItemId ?? null,
         syncStatus: "error",
