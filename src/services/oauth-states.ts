@@ -2,10 +2,8 @@ import "server-only";
 
 import { randomBytes } from "node:crypto";
 
-import { and, eq, gt, isNull } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { oauthStates } from "@/db/schema";
+import { Prisma } from "@/generated/prisma/client";
 import type { MarketplaceChannel } from "@/integrations/types";
 
 const DEFAULT_TTL_MS = 10 * 60 * 1000;
@@ -29,27 +27,27 @@ export async function createOAuthState(input: {
 }): Promise<OAuthStateRecord> {
   const state = randomBytes(24).toString("base64url");
   const expiresAt = new Date(Date.now() + (input.ttlMs ?? DEFAULT_TTL_MS));
-  const [row] = await getDb()
-    .insert(oauthStates)
-    .values({
+  const row = await getDb().oAuthState.create({
+    data: {
       state,
       ownerId: input.ownerId,
       sessionId: input.sessionId,
       channel: input.channel,
       storeId: input.storeId ?? null,
       expiresAt,
-    })
-    .returning();
+    },
+    select: {
+      id: true,
+      state: true,
+      ownerId: true,
+      sessionId: true,
+      channel: true,
+      storeId: true,
+      expiresAt: true,
+    },
+  });
 
-  return {
-    id: row.id,
-    state: row.state,
-    ownerId: row.ownerId,
-    sessionId: row.sessionId,
-    channel: row.channel,
-    storeId: row.storeId,
-    expiresAt: row.expiresAt,
-  };
+  return row;
 }
 
 /**
@@ -63,30 +61,24 @@ export async function consumeOAuthState(input: {
   sessionId?: string;
 }): Promise<OAuthStateRecord | null> {
   const now = new Date();
-  const filters = [
-    eq(oauthStates.state, input.state),
-    eq(oauthStates.channel, input.channel),
-    isNull(oauthStates.consumedAt),
-    gt(oauthStates.expiresAt, now),
-  ];
-  if (input.ownerId) filters.push(eq(oauthStates.ownerId, input.ownerId));
-  if (input.sessionId) filters.push(eq(oauthStates.sessionId, input.sessionId));
+  const rows = await getDb().$queryRaw<OAuthStateRecord[]>`
+    UPDATE oauth_states
+    SET consumed_at = ${now}
+    WHERE state = ${input.state}
+      AND channel = CAST(${input.channel} AS marketplace_channel)
+      AND consumed_at IS NULL
+      AND expires_at > ${now}
+      ${input.ownerId ? Prisma.sql`AND owner_id = CAST(${input.ownerId} AS uuid)` : Prisma.empty}
+      ${input.sessionId ? Prisma.sql`AND session_id = CAST(${input.sessionId} AS uuid)` : Prisma.empty}
+    RETURNING
+      id,
+      state,
+      owner_id AS "ownerId",
+      session_id AS "sessionId",
+      channel,
+      store_id AS "storeId",
+      expires_at AS "expiresAt"
+  `;
 
-  const [row] = await getDb()
-    .update(oauthStates)
-    .set({ consumedAt: now })
-    .where(and(...filters))
-    .returning();
-
-  if (!row) return null;
-
-  return {
-    id: row.id,
-    state: row.state,
-    ownerId: row.ownerId,
-    sessionId: row.sessionId,
-    channel: row.channel,
-    storeId: row.storeId,
-    expiresAt: row.expiresAt,
-  };
+  return rows[0] ?? null;
 }

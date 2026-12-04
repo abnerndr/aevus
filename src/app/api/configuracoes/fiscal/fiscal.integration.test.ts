@@ -2,7 +2,7 @@ import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { createCredentialCipher } from "@/lib/credential-crypto";
 import { buildPkcs12Fixture } from "@/testing/pkcs12-fixture";
 import { POST as register } from "../../auth/cadastro/route";
@@ -58,7 +58,7 @@ async function createAccount() {
   expect(response.status).toBe(201);
   const { data: user } = await response.json();
   const cookie = response.headers.get("set-cookie")!.split(";")[0]!;
-  const session = await getDb().$client.query<{ id: string }>(
+  const session = await getPool().query<{ id: string }>(
     "SELECT id FROM sessions WHERE token_hash = $1",
     [tokenHash(cookie)],
   );
@@ -91,11 +91,11 @@ describe.skipIf(!databaseUrl)("fiscal profile API in PostgreSQL", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query("DELETE FROM users WHERE email LIKE $1", [`%${accountEmailSuffix}`]);
+    await getPool().query("DELETE FROM users WHERE email LIKE $1", [`%${accountEmailSuffix}`]);
   });
 
   afterAll(async () => {
-    await getDb().$client.end();
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 
@@ -121,7 +121,7 @@ describe.skipIf(!databaseUrl)("fiscal profile API in PostgreSQL", () => {
     expect(JSON.stringify(saved)).not.toMatch(/senha-certificado/);
     expect(JSON.stringify(saved)).not.toMatch(/pfxBase64|BEGIN|certificateA1Enc/);
 
-    const row = await getDb().$client.query<{
+    const row = await getPool().query<{
       certificate_a1_enc: string;
       certificate_password_enc: string;
     }>("SELECT certificate_a1_enc, certificate_password_enc FROM fiscal_profiles WHERE owner_id = $1", [
@@ -203,7 +203,7 @@ describe.skipIf(!databaseUrl)("fiscal profile API in PostgreSQL", () => {
     expect(body.error.message).toMatch(/CNPJ/i);
     expect(body.error.message).toMatch(/não confere|diverge|mesmo CNPJ/i);
 
-    const row = await getDb().$client.query(
+    const row = await getPool().query(
       "SELECT 1 FROM fiscal_profiles WHERE owner_id = $1",
       [account.user.id],
     );
@@ -227,7 +227,7 @@ describe.skipIf(!databaseUrl)("fiscal profile API in PostgreSQL", () => {
     }));
     expect(put.status).toBe(200);
 
-    await getDb().$client.query(
+    await getPool().query(
       "UPDATE fiscal_profiles SET certificate_a1_enc = $1 WHERE owner_id = $2",
       ["v1.corrompido.nao-e-ciphertext-valido", account.user.id],
     );

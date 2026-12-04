@@ -9,6 +9,7 @@ import {
   Plug,
   Settings,
   ShoppingBag,
+  Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useSelectedLayoutSegment } from "next/navigation";
@@ -34,14 +35,26 @@ const panelLinks = [
   { href: "/configuracoes", label: "Configurações", icon: Settings },
 ];
 
-export function PanelNavigation({ insideDialog = false }: { insideDialog?: boolean }) {
+const adminLink = { href: "/usuarios", label: "Usuários", icon: Users };
+
+function linksFor(isAdmin: boolean) {
+  return isAdmin ? [...panelLinks, adminLink] : panelLinks;
+}
+
+export function PanelNavigation({
+  insideDialog = false,
+  isAdmin = false,
+}: {
+  insideDialog?: boolean;
+  isAdmin?: boolean;
+}) {
   const segment = useSelectedLayoutSegment();
   const activeHref = segment ? `/${segment}` : "/";
 
   return (
     <nav aria-label="Navegação principal">
       <ul className="space-y-1">
-        {panelLinks.map(({ href, label, icon: Icon }) => {
+        {linksFor(isAdmin).map(({ href, label, icon: Icon }) => {
           const isActive = href === activeHref;
           const link = (
             <Link
@@ -70,9 +83,9 @@ export function PanelNavigation({ insideDialog = false }: { insideDialog?: boole
   );
 }
 
-export function PanelBreadcrumb() {
+export function PanelBreadcrumb({ isAdmin = false }: { isAdmin?: boolean }) {
   const segment = useSelectedLayoutSegment();
-  const currentPage = panelLinks.find(({ href }) => href === `/${segment ?? ""}`);
+  const currentPage = linksFor(isAdmin).find(({ href }) => href === `/${segment ?? ""}`);
 
   return (
     <div className="hidden items-center gap-2 text-sm text-muted-foreground md:flex">
@@ -87,7 +100,7 @@ export function PanelBreadcrumb() {
   );
 }
 
-export function MobileNavigation() {
+export function MobileNavigation({ isAdmin = false }: { isAdmin?: boolean }) {
   return (
     <Dialog>
       <DialogTrigger asChild>
@@ -102,7 +115,7 @@ export function MobileNavigation() {
             Escolha a seção do painel de vendas que deseja abrir.
           </DialogDescription>
         </DialogHeader>
-        <PanelNavigation insideDialog />
+        <PanelNavigation insideDialog isAdmin={isAdmin} />
         <DialogClose asChild>
           <Button variant="outline">Fechar menu</Button>
         </DialogClose>

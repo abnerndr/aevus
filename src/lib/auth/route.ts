@@ -74,6 +74,22 @@ export function withSession(
   });
 }
 
+export function withAdmin(
+  request: NextRequest,
+  action: (user: SessionUser, sessionId: string) => Promise<NextResponse>,
+  options?: { requireSessionIdentity?: boolean },
+) {
+  return withSession(request, async (user, sessionId) => {
+    if (user.role !== "admin") {
+      return apiError(
+        { code: "SEM_PERMISSAO", message: "Somente um administrador pode gerenciar usuários." },
+        { status: 403 },
+      );
+    }
+    return action(user, sessionId);
+  }, options);
+}
+
 export async function parseJsonBody<T>(request: Request, schema: ZodType<T>) {
   const body: unknown = await request.json().catch(() => undefined);
   return schema.safeParse(body);

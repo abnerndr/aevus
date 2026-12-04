@@ -11,11 +11,12 @@ COPY . .
 CMD ["npm", "run", "dev", "--", "--hostname", "0.0.0.0"]
 
 FROM dependencies AS migration
-COPY tsconfig.json ./
-COPY src/db ./src/db
-COPY drizzle ./drizzle
+COPY prisma.config.ts tsconfig.json ./
+COPY prisma ./prisma
+COPY src ./src
+RUN npx prisma generate
 USER node
-CMD ["npm", "run", "db:migrate"]
+CMD ["node", "--conditions=react-server", "--import", "tsx", "src/db/migrate.ts"]
 
 FROM dependencies AS build
 ENV BUILD_STANDALONE=1

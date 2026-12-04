@@ -1,75 +1,112 @@
 import "server-only";
 
-import { and, asc, desc, eq, gt, or, sql } from "drizzle-orm";
-import { DatabaseError } from "pg";
-
 import { getDb } from "@/db/client";
-import { products, stores } from "@/db/schema";
+import { isForeignKeyViolation, isUniqueViolation } from "@/db/postgres-error";
+import { toInputJson } from "@/db/json";
+import { Prisma } from "@/generated/prisma/client";
 import type { ConnectedStore, Product, ProductInput, ProductListQuery } from "@/schemas/products";
 
-const productFields = {
-  id: products.id,
-  sku: products.sku,
-  title: products.title,
-  description: products.description,
-  costPriceCents: products.costPriceCents,
-  basePriceCents: products.basePriceCents,
-  stock: products.stock,
-  ncm: products.ncm,
-  origin: products.origin,
-  weightG: products.weightG,
-  dimensions: products.dimensions,
-  images: products.images,
-  createdAt: products.createdAt,
-  updatedAt: products.updatedAt,
-};
+const productSelection = {
+  id: true,
+  sku: true,
+  title: true,
+  description: true,
+  costPriceCents: true,
+  basePriceCents: true,
+  stock: true,
+  ncm: true,
+  origin: true,
+  weightG: true,
+  dimensions: true,
+  images: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
 
-type ProductRow = Omit<Product, "createdAt" | "updatedAt"> & {
+function dimensionsOf(value: Prisma.JsonValue): Product["dimensions"] {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as { lengthCm?: unknown; widthCm?: unknown; heightCm?: unknown };
+  if (
+    typeof row.lengthCm !== "number"
+    || typeof row.widthCm !== "number"
+    || typeof row.heightCm !== "number"
+  ) {
+    return null;
+  }
+  return { lengthCm: row.lengthCm, widthCm: row.widthCm, heightCm: row.heightCm };
+}
+
+function serializeProduct(row: {
+  id: string;
+  sku: string;
+  title: string;
+  description: string | null;
+  costPriceCents: number;
+  basePriceCents: number;
+  stock: number;
+  ncm: string | null;
+  origin: string | null;
+  weightG: number | null;
+  dimensions: Prisma.JsonValue;
+  images: string[];
   createdAt: Date;
   updatedAt: Date;
-};
-
-function serializeProduct(row: ProductRow): Product {
+}): Product {
   return {
     ...row,
+    dimensions: dimensionsOf(row.dimensions),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
 }
 
-function ownedProduct(ownerId: string, id: string) {
-  return and(eq(products.ownerId, ownerId), eq(products.id, id));
+function productData(input: ProductInput) {
+  return {
+    ...input,
+    dimensions: input.dimensions ? toInputJson(input.dimensions) : Prisma.DbNull,
+  };
 }
 
 export async function listProducts(ownerId: string, query: ProductListQuery): Promise<Product[]> {
-  const search = query.q
-    ? or(
-      sql<boolean>`position(lower(${query.q}) in lower(${products.sku})) > 0`,
-      sql<boolean>`position(lower(${query.q}) in lower(${products.title})) > 0`,
-    )
-    : undefined;
-  const stock = query.stock === "in_stock"
-    ? gt(products.stock, 0)
-    : query.stock === "out_of_stock"
-      ? eq(products.stock, 0)
-      : undefined;
-  const rows = await getDb().select(productFields).from(products)
-    .where(and(eq(products.ownerId, ownerId), search, stock))
-    .orderBy(desc(products.updatedAt), desc(products.id));
-  return rows.map((row) => serializeProduct(row as ProductRow));
+  const rows = await getDb().product.findMany({
+    where: {
+      ownerId,
+      ...(query.stock === "in_stock" ? { stock: { gt: 0 } } : {}),
+      ...(query.stock === "out_of_stock" ? { stock: 0 } : {}),
+      ...(query.q
+        ? {
+          OR: [
+            { sku: { contains: query.q, mode: "insensitive" } },
+            { title: { contains: query.q, mode: "insensitive" } },
+          ],
+        }
+        : {}),
+    },
+    select: productSelection,
+    orderBy: [{ updatedAt: "desc" }, { id: "desc" }],
+  });
+  return rows.map(serializeProduct);
 }
 
 export async function getProduct(ownerId: string, id: string): Promise<Product | null> {
-  const [row] = await getDb().select(productFields).from(products).where(ownedProduct(ownerId, id));
-  return row ? serializeProduct(row as ProductRow) : null;
+  const row = await getDb().product.findFirst({
+    where: { ownerId, id },
+    select: productSelection,
+  });
+  return row ? serializeProduct(row) : null;
 }
 
 export async function createProduct(ownerId: string, input: ProductInput): Promise<Product | null> {
-  const [row] = await getDb().insert(products)
-    .values({ ownerId, ...input })
-    .onConflictDoNothing({ target: [products.ownerId, products.sku] })
-    .returning(productFields);
-  return row ? serializeProduct(row as ProductRow) : null;
+  try {
+    const row = await getDb().product.create({
+      data: { ownerId, ...productData(input) },
+      select: productSelection,
+    });
+    return serializeProduct(row);
+  } catch (error) {
+    if (isUniqueViolation(error, "products_owner_sku_key")) return null;
+    throw error;
+  }
 }
 
 export type ProductUpdate =
@@ -83,19 +120,15 @@ export async function updateProduct(
   input: ProductInput,
 ): Promise<ProductUpdate> {
   try {
-    const [row] = await getDb().update(products)
-      .set({ ...input, updatedAt: new Date() })
-      .where(ownedProduct(ownerId, id))
-      .returning(productFields);
-    return row
-      ? { status: "updated", product: serializeProduct(row as ProductRow) }
-      : { status: "not_found" };
+    const result = await getDb().product.updateMany({
+      where: { ownerId, id },
+      data: productData(input),
+    });
+    if (result.count === 0) return { status: "not_found" };
+    const row = await getDb().product.findFirst({ where: { ownerId, id }, select: productSelection });
+    return row ? { status: "updated", product: serializeProduct(row) } : { status: "not_found" };
   } catch (error) {
-    const cause = error instanceof Error ? error.cause : undefined;
-    if (cause instanceof DatabaseError && cause.code === "23505" &&
-      cause.constraint === "products_owner_sku_key") {
-      return { status: "conflict" };
-    }
+    if (isUniqueViolation(error, "products_owner_sku_key")) return { status: "conflict" };
     throw error;
   }
 }
@@ -107,14 +140,10 @@ export type ProductDeletion =
 
 export async function deleteProduct(ownerId: string, id: string): Promise<ProductDeletion> {
   try {
-    const [row] = await getDb().delete(products)
-      .where(ownedProduct(ownerId, id))
-      .returning({ id: products.id });
-    return row ? { status: "deleted", id: row.id } : { status: "not_found" };
+    const result = await getDb().product.deleteMany({ where: { ownerId, id } });
+    return result.count === 1 ? { status: "deleted", id } : { status: "not_found" };
   } catch (error) {
-    const cause = error instanceof Error ? error.cause : undefined;
-    if (cause instanceof DatabaseError && cause.code === "23503" &&
-      cause.constraint === "order_items_product_owner_fk") {
+    if (isForeignKeyViolation(error, "order_items_product_owner_fk")) {
       return { status: "historical_reference" };
     }
     throw error;
@@ -122,11 +151,9 @@ export async function deleteProduct(ownerId: string, id: string): Promise<Produc
 }
 
 export async function listConnectedStores(ownerId: string): Promise<ConnectedStore[]> {
-  return getDb().select({
-    id: stores.id,
-    channel: stores.channel,
-    shopName: stores.shopName,
-  }).from(stores)
-    .where(and(eq(stores.ownerId, ownerId), eq(stores.status, "connected")))
-    .orderBy(asc(stores.channel), asc(stores.shopName));
+  return getDb().store.findMany({
+    where: { ownerId, status: "connected" },
+    select: { id: true, channel: true, shopName: true },
+    orderBy: [{ channel: "asc" }, { shopName: "asc" }],
+  });
 }

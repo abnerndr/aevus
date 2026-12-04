@@ -1,0 +1,367 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+/// Papel da conta. O seed cria o primeiro `admin`; o cadastro público cria `seller`.
+enum UserRole {
+  admin
+  seller
+
+  @@map("user_role")
+}
+
+enum UserTheme {
+  system
+  light
+  dark
+
+  @@map("user_theme")
+}
+
+enum MarketplaceChannel {
+  mercado_livre
+  shopee
+  tiktok_shop
+
+  @@map("marketplace_channel")
+}
+
+enum StoreStatus {
+  pending
+  connected
+  disconnected
+  error
+
+  @@map("store_status")
+}
+
+enum ListingSyncStatus {
+  pending
+  synced
+  error
+
+  @@map("listing_sync_status")
+}
+
+enum TaxRegime {
+  MEI
+  SIMPLES_NACIONAL
+
+  @@map("tax_regime")
+}
+
+enum InvoiceStatus {
+  pending
+  authorized
+  rejected
+  cancelled
+
+  @@map("invoice_status")
+}
+
+enum InvoiceDeliveryStatus {
+  none
+  pending
+  scheduled
+  delivered
+  failed
+  blocked_homolog
+
+  @@map("invoice_delivery_status")
+}
+
+model User {
+  id           String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  name         String
+  email        String
+  passwordHash String   @map("password_hash")
+  role         UserRole @default(seller)
+  createdAt    DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  sessions         Session[]
+  preferences      UserPreference?
+  oauthStates      OAuthState[]
+  stores           Store[]
+  products         Product[]
+  feeRules         FeeRule[]
+  fiscalProfile    FiscalProfile?
+  focusIssuer      FocusIssuer?
+  syncLogs         SyncLog[]
+
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId   String   @map("owner_id") @db.Uuid
+  tokenHash String   @unique(map: "sessions_token_hash_unique") @map("token_hash")
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner       User         @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "sessions_owner_id_users_id_fk")
+  oauthStates OAuthState[]
+
+  @@index([ownerId], map: "sessions_owner_idx")
+  @@map("sessions")
+}
+
+model OAuthState {
+  id         String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  state      String             @unique(map: "oauth_states_state_key")
+  ownerId    String             @map("owner_id") @db.Uuid
+  sessionId  String             @map("session_id") @db.Uuid
+  channel    MarketplaceChannel
+  storeId    String?            @map("store_id") @db.Uuid
+  expiresAt  DateTime           @map("expires_at") @db.Timestamptz(6)
+  consumedAt DateTime?          @map("consumed_at") @db.Timestamptz(6)
+  createdAt  DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner   User    @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "oauth_states_owner_id_users_id_fk")
+  session Session @relation(fields: [sessionId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "oauth_states_session_id_sessions_id_fk")
+
+  @@index([ownerId], map: "oauth_states_owner_idx")
+  @@index([expiresAt], map: "oauth_states_expires_idx")
+  @@map("oauth_states")
+}
+
+model UserPreference {
+  ownerId           String    @id @map("owner_id") @db.Uuid
+  theme             UserTheme @default(system)
+  minimumMarginBps  Int       @default(0) @map("minimum_margin_bps")
+  defaultTaxRateBps Int       @default(0) @map("default_tax_rate_bps")
+  updatedAt         DateTime  @default(now()) @map("updated_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "user_preferences_owner_id_users_id_fk")
+
+  @@map("user_preferences")
+}
+
+model Store {
+  id             String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId        String             @map("owner_id") @db.Uuid
+  channel        MarketplaceChannel
+  shopName       String             @map("shop_name")
+  externalShopId String?            @map("external_shop_id")
+  status         StoreStatus        @default(pending)
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "stores_owner_id_users_id_fk")
+
+  @@unique([id, ownerId], map: "stores_id_owner_key")
+  @@unique([ownerId, channel, externalShopId], map: "stores_owner_channel_shop_key")
+  @@map("stores")
+}
+
+model MarketplaceCredential {
+  storeId         String    @id @map("store_id") @db.Uuid
+  ownerId         String    @map("owner_id") @db.Uuid
+  accessTokenEnc  String    @map("access_token_enc")
+  refreshTokenEnc String?   @map("refresh_token_enc")
+  expiresAt       DateTime? @map("expires_at") @db.Timestamptz(6)
+  scopes          String[]  @default([])
+  updatedAt       DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@index([ownerId], map: "credentials_owner_idx")
+  @@map("marketplace_credentials")
+}
+
+model Product {
+  id             String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId        String   @map("owner_id") @db.Uuid
+  sku            String
+  title          String
+  description    String?
+  costPriceCents Int      @map("cost_price_cents")
+  basePriceCents Int      @map("base_price_cents")
+  stock          Int      @default(0)
+  ncm            String?
+  origin         String?
+  weightG        Int?     @map("weight_g")
+  dimensions     Json?
+  images         String[] @default([])
+  createdAt      DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "products_owner_id_users_id_fk")
+
+  @@unique([id, ownerId], map: "products_id_owner_key")
+  @@unique([ownerId, sku], map: "products_owner_sku_key")
+  @@map("products")
+}
+
+model ProductListing {
+  id                       String            @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId                  String            @map("owner_id") @db.Uuid
+  productId                String            @map("product_id") @db.Uuid
+  storeId                  String            @map("store_id") @db.Uuid
+  externalItemId           String?           @map("external_item_id")
+  listingType              String            @map("listing_type")
+  categoryId               String?           @map("category_id")
+  attributes               Json              @default("{}")
+  publicationMetadata      Json              @default("{}") @map("publication_metadata")
+  salePriceCents           Int               @map("sale_price_cents")
+  estimatedFeeCents        Int?              @map("estimated_fee_cents")
+  netProfitCents           Int?              @map("net_profit_cents")
+  syncStatus               ListingSyncStatus @default(pending) @map("sync_status")
+  stockSyncDesiredQuantity Int?              @map("stock_sync_desired_quantity")
+  stockSyncVersion         Int               @default(0) @map("stock_sync_version")
+  stockSyncStatus          ListingSyncStatus @default(synced) @map("stock_sync_status")
+  stockSyncError           String?           @map("stock_sync_error")
+  createdAt                DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt                DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([productId, storeId], map: "listings_product_store_key")
+  @@unique([storeId, externalItemId], map: "listings_store_external_item_key")
+  @@index([ownerId], map: "listings_owner_idx")
+  @@index([ownerId, stockSyncStatus], map: "listings_stock_sync_pending_idx")
+  @@map("product_listings")
+}
+
+model FeeRule {
+  id                    String             @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId               String?            @map("owner_id") @db.Uuid
+  channel               MarketplaceChannel
+  listingType           String             @map("listing_type")
+  categoryId            String?            @map("category_id")
+  commissionBps         Int                @map("commission_bps")
+  fixedFeeCents         Int                @map("fixed_fee_cents")
+  shippingEstimateCents Int                @map("shipping_estimate_cents")
+  exampleLabel          String?            @map("example_label")
+  updatedAt             DateTime           @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner User? @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fee_rules_owner_id_users_id_fk")
+
+  @@unique([ownerId, channel, listingType, categoryId], map: "fee_rules_owner_channel_type_category_key")
+  @@map("fee_rules")
+}
+
+model Order {
+  id                  String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId             String    @map("owner_id") @db.Uuid
+  storeId             String    @map("store_id") @db.Uuid
+  externalOrderId     String    @map("external_order_id")
+  buyerData           Json      @map("buyer_data")
+  totalAmountCents    Int       @map("total_amount_cents")
+  marketplaceFeeCents Int?      @map("marketplace_fee_cents")
+  discountCents       Int?      @map("discount_cents")
+  freightCents        Int?      @map("freight_cents")
+  status              String
+  invoiceId           String?   @map("invoice_id") @db.Uuid
+  stockAppliedAt      DateTime? @map("stock_applied_at") @db.Timestamptz(6)
+  providerCreatedAt   DateTime? @map("provider_created_at") @db.Timestamptz(6)
+  providerUpdatedAt   DateTime? @map("provider_updated_at") @db.Timestamptz(6)
+  metadata            Json      @default("{}")
+  createdAt           DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt           DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  items OrderItem[]
+
+  @@unique([id, ownerId], map: "orders_id_owner_key")
+  @@unique([storeId, externalOrderId], map: "orders_store_external_order_key")
+  @@index([ownerId], map: "orders_owner_idx")
+  @@map("orders")
+}
+
+model OrderItem {
+  id                  String  @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId             String  @map("owner_id") @db.Uuid
+  orderId             String  @map("order_id") @db.Uuid
+  productId           String? @map("product_id") @db.Uuid
+  externalLineId      String  @map("external_line_id")
+  externalItemId      String  @map("external_item_id")
+  externalVariationId String? @map("external_variation_id")
+  title               String?
+  quantity            Int
+  unitPriceCents      Int     @map("unit_price_cents")
+  unitCostCents       Int?    @map("unit_cost_cents")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+
+  @@unique([orderId, externalLineId], map: "order_items_order_external_line_key")
+  @@index([ownerId], map: "order_items_owner_idx")
+  @@index([productId], map: "order_items_product_idx")
+  @@map("order_items")
+}
+
+model FiscalProfile {
+  ownerId                String    @id @map("owner_id") @db.Uuid
+  cnpj                   String
+  razaoSocial            String    @map("razao_social")
+  ie                     String?
+  taxRegime              TaxRegime @map("tax_regime")
+  crt                    Int
+  defaultCfop            String    @map("default_cfop")
+  defaultCsosn           String    @map("default_csosn")
+  address                Json
+  certificateA1Enc       String?   @map("certificate_a1_enc")
+  certificatePasswordEnc String?   @map("certificate_password_enc")
+  updatedAt              DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "fiscal_profiles_owner_id_users_id_fk")
+
+  @@map("fiscal_profiles")
+}
+
+model FocusIssuer {
+  ownerId          String   @id @map("owner_id") @db.Uuid
+  focusCompanyId   String   @map("focus_company_id")
+  cnpj             String
+  environment      String
+  emissionTokenEnc String   @map("emission_token_enc")
+  createdAt        DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "focus_issuers_owner_fk")
+
+  @@map("focus_issuers")
+}
+
+model Invoice {
+  id                   String                @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId              String                @map("owner_id") @db.Uuid
+  orderId              String                @map("order_id") @db.Uuid
+  providerRef          String?               @map("provider_ref")
+  accessKey            String?               @map("access_key")
+  number               String?
+  series               String?
+  status               InvoiceStatus         @default(pending)
+  xmlUrl               String?               @map("xml_url")
+  danfeUrl             String?               @map("danfe_url")
+  errorMessage         String?               @map("error_message")
+  deliveryStatus       InvoiceDeliveryStatus @default(none) @map("delivery_status")
+  deliveryDueAt        DateTime?             @map("delivery_due_at") @db.Timestamptz(6)
+  deliveryAttempts     Int                   @default(0) @map("delivery_attempts")
+  deliveryError        String?               @map("delivery_error")
+  cancellationAllowed  Boolean?              @map("cancellation_allowed")
+  createdAt            DateTime              @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt            DateTime              @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(6)
+
+  @@unique([id, orderId, ownerId], map: "invoices_id_order_owner_key")
+  @@index([ownerId, orderId], map: "invoices_owner_order_idx")
+  @@index([deliveryStatus, deliveryDueAt], map: "invoices_delivery_due_idx")
+  @@map("invoices")
+}
+
+model SyncLog {
+  id             String              @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  ownerId        String              @map("owner_id") @db.Uuid
+  storeId        String?             @map("store_id") @db.Uuid
+  channel        MarketplaceChannel?
+  action         String
+  status         String
+  payloadSummary Json?               @map("payload_summary")
+  errorDetail    String?             @map("error_detail")
+  createdAt      DateTime            @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  owner User @relation(fields: [ownerId], references: [id], onDelete: Cascade, onUpdate: NoAction, map: "sync_logs_owner_id_users_id_fk")
+
+  @@index([ownerId, createdAt], map: "sync_logs_owner_created_idx")
+  @@index([storeId], map: "sync_logs_store_idx")
+  @@map("sync_logs")
+}

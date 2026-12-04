@@ -1,27 +1,40 @@
 import "server-only";
-import { drizzle, type NodePgDatabase } from "drizzle-orm/node-postgres";
+
+import { PrismaPg } from "@prisma/adapter-pg";
 import { Pool } from "pg";
-import * as schema from "./schema";
 
-export type Database = NodePgDatabase<typeof schema> & { $client: Pool };
+import { PrismaClient } from "@/generated/prisma/client";
 
-let database: Database | undefined;
+let pool: Pool | undefined;
+let prisma: PrismaClient | undefined;
 
-export function getDb(): Database {
-  if (!database) {
+export function getPool() {
+  if (!pool) {
     const connectionString = process.env.DATABASE_URL;
-
     if (!connectionString) {
       throw new Error("Configure DATABASE_URL para conectar ao PostgreSQL.");
     }
 
-    const pool = new Pool({ connectionString, connectionTimeoutMillis: 3_000 });
+    pool = new Pool({ connectionString, connectionTimeoutMillis: 3_000 });
     pool.on("error", () => {
       console.error("Falha em uma conexão ociosa do PostgreSQL.");
     });
-
-    database = drizzle(pool, { schema });
   }
 
-  return database;
+  return pool;
+}
+
+export function getDb() {
+  if (!prisma) {
+    prisma = new PrismaClient({ adapter: new PrismaPg(getPool()) });
+  }
+
+  return prisma;
+}
+
+export async function closeDb() {
+  await prisma?.$disconnect();
+  await pool?.end();
+  prisma = undefined;
+  pool = undefined;
 }

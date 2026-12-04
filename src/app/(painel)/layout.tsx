@@ -12,6 +12,7 @@ import { requirePanelSession } from "@/lib/auth/session";
 
 export default async function PanelLayout({ children }: { children: ReactNode }) {
   const { id: sessionId, user } = await requirePanelSession();
+  const isAdmin = user.role === "admin";
 
   return (
     <div className="min-h-screen md:grid md:grid-cols-[14.5rem_minmax(0,1fr)]">
@@ -25,18 +26,18 @@ export default async function PanelLayout({ children }: { children: ReactNode })
         <div className="px-2">
           <Brand />
         </div>
-        <PanelNavigation />
+        <PanelNavigation isAdmin={isAdmin} />
       </aside>
       <div className="min-w-0">
         <header className="sticky top-0 z-10 flex h-16 items-center justify-between border-b bg-sidebar px-5 sm:px-7 lg:px-10">
           <div className="md:hidden">
             <Brand />
           </div>
-          <PanelBreadcrumb />
+          <PanelBreadcrumb isAdmin={isAdmin} />
           <div className="flex min-w-0 items-center gap-2">
             <span className="hidden max-w-48 truncate text-sm text-muted-foreground md:block">{user.name}</span>
             <LogoutButton sessionId={sessionId} />
-            <MobileNavigation />
+            <MobileNavigation isAdmin={isAdmin} />
           </div>
         </header>
         <main

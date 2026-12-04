@@ -1,9 +1,6 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { marketplaceCredentials } from "@/db/schema";
 import { getMarketplaceAdapter } from "@/integrations/registry";
 import type { MarketplaceChannel } from "@/integrations/types";
 import { getCredentialCipher } from "@/lib/credential-crypto";
@@ -15,6 +12,15 @@ import {
 } from "./marketplace-credentials";
 
 const REFRESH_SKEW_MS = 5 * 60 * 1000;
+
+type LockedCredential = {
+  storeId: string;
+  ownerId: string;
+  accessTokenEnc: string;
+  refreshTokenEnc: string | null;
+  expiresAt: Date | null;
+  scopes: string[];
+};
 
 function decodeAccessPayload(plaintext: string): { accessToken: string; extras: Record<string, string> } {
   if (!plaintext.startsWith("{")) {
@@ -87,18 +93,20 @@ export async function ensureFreshMarketplaceCredentials(input: {
     };
   }
 
-  return getDb().transaction(async (tx) => {
-    const [row] = await tx
-      .select()
-      .from(marketplaceCredentials)
-      .where(
-        and(
-          eq(marketplaceCredentials.ownerId, input.ownerId),
-          eq(marketplaceCredentials.storeId, input.storeId),
-        ),
-      )
-      .for("update")
-      .limit(1);
+  return getDb().$transaction(async (tx) => {
+    const [row] = await tx.$queryRaw<LockedCredential[]>`
+      SELECT
+        store_id AS "storeId",
+        owner_id AS "ownerId",
+        access_token_enc AS "accessTokenEnc",
+        refresh_token_enc AS "refreshTokenEnc",
+        expires_at AS "expiresAt",
+        scopes
+      FROM marketplace_credentials
+      WHERE owner_id = CAST(${input.ownerId} AS uuid)
+        AND store_id = CAST(${input.storeId} AS uuid)
+      FOR UPDATE
+    `;
 
     if (!row) {
       return {
@@ -154,21 +162,15 @@ export async function ensureFreshMarketplaceCredentials(input: {
     const nextRefresh = refreshed.refreshToken ?? refreshToken;
     const nextScopes = refreshed.scopes ?? row.scopes ?? [];
 
-    await tx
-      .update(marketplaceCredentials)
-      .set({
+    await tx.marketplaceCredential.update({
+      where: { storeId: input.storeId },
+      data: {
         accessTokenEnc: cipher.encrypt(encodeAccessPayload(refreshed.accessToken, nextExtras)),
         refreshTokenEnc: cipher.encrypt(nextRefresh),
         expiresAt: nextExpiresAt,
         scopes: nextScopes,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(marketplaceCredentials.ownerId, input.ownerId),
-          eq(marketplaceCredentials.storeId, input.storeId),
-        ),
-      );
+      },
+    });
 
     return {
       ok: true as const,

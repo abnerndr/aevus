@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import type { Product } from "@/schemas/products";
 import { POST as register } from "../auth/cadastro/route";
@@ -93,16 +93,16 @@ describe.skipIf(!databaseUrl)("product REST API in PostgreSQL", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM order_items
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query("DELETE FROM users WHERE email LIKE $1", ["%" + emailSuffix]);
+    await getPool().query("DELETE FROM users WHERE email LIKE $1", ["%" + emailSuffix]);
   });
 
   afterAll(async () => {
-    await getDb().$client.end();
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 
@@ -212,17 +212,17 @@ describe.skipIf(!databaseUrl)("product REST API in PostgreSQL", () => {
     const product = await createProduct(auth);
     const storeId = randomUUID();
     const orderId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'mercado_livre', 'Loja histórica', $3, 'connected')`,
       [storeId, auth.ownerId, `shop-${testId}`],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO orders (id, owner_id, store_id, external_order_id, buyer_data, total_amount_cents, status)
        VALUES ($1, $2, $3, $4, '{}', 7990, 'paid')`,
       [orderId, auth.ownerId, storeId, `order-${testId}`],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO order_items (
         owner_id, order_id, product_id, external_line_id, external_item_id, quantity, unit_price_cents, unit_cost_cents
        ) VALUES ($1, $2, $3, 'line-1', 'item-1', 1, 7990, 2550)`,

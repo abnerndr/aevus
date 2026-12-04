@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { normalizeTikTokOrder } from "@/integrations/tiktok-shop/normalize-order";
 import { saveMarketplaceCredentials } from "@/services/marketplace-credentials";
 import { ensureFreshMarketplaceCredentials } from "@/services/marketplace-token";
@@ -19,12 +19,12 @@ const emailSuffix = `@tiktok-${testId}.example.test`;
 async function seedUser() {
   const ownerId = randomUUID();
   const sessionId = randomUUID();
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO users (id, name, email, password_hash)
      VALUES ($1, 'Vendedor TikTok', $2, 'hash')`,
     [ownerId, `${ownerId}${emailSuffix}`],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO sessions (id, owner_id, token_hash, expires_at)
      VALUES ($1, $2, $3, now() + interval '1 day')`,
     [sessionId, ownerId, randomBytes(16).toString("hex")],
@@ -43,43 +43,43 @@ describe.skipIf(!databaseUrl)("TikTok Shop DB-backed flows", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM order_items WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM orders WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM product_listings WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM products WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sync_logs WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM oauth_states WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM marketplace_credentials WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM stores WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sessions WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
+    await getPool().query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
   });
 
   afterAll(() => {
@@ -128,7 +128,7 @@ describe.skipIf(!databaseUrl)("TikTok Shop DB-backed flows", () => {
   it("refreshes rotating tokens under row lock with shopCipher extras", async () => {
     const { ownerId } = await seedUser();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'tiktok_shop', 'Loja', '9007199254740993', 'connected')`,
       [storeId, ownerId],
@@ -201,12 +201,12 @@ describe.skipIf(!databaseUrl)("TikTok Shop DB-backed flows", () => {
     const owner = await seedUser();
     const storeId = randomUUID();
     const productId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'tiktok_shop', 'Loja', '9007199254740993', 'connected')`,
       [storeId, owner.ownerId],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO products (id, owner_id, sku, title, cost_price_cents, base_price_cents, stock, images)
        VALUES ($1, $2, 'SKU-T', 'Produto T', 100, 200, 1, ARRAY[]::text[])`,
       [productId, owner.ownerId],
@@ -294,7 +294,7 @@ describe.skipIf(!databaseUrl)("TikTok Shop DB-backed flows", () => {
     expect(second.created).toBe(false);
     expect(second.orderId).toBe(first.orderId);
 
-    const rows = await getDb().$client.query(
+    const rows = await getPool().query(
       `SELECT status, discount_cents, freight_cents, metadata, owner_id
        FROM orders WHERE id = $1`,
       [first.orderId],

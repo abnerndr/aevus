@@ -1,9 +1,6 @@
 import "server-only";
 
-import { and, eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { marketplaceCredentials } from "@/db/schema";
 import { getCredentialCipher } from "@/lib/credential-crypto";
 
 /**
@@ -75,46 +72,28 @@ export async function saveMarketplaceCredentials(input: {
     input.refreshToken == null || input.refreshToken === ""
       ? null
       : cipher.encrypt(input.refreshToken);
+  const data = {
+    accessTokenEnc,
+    refreshTokenEnc,
+    expiresAt: input.expiresAt ?? null,
+    scopes: input.scopes ?? [],
+    ownerId: input.ownerId,
+  };
 
-  await getDb()
-    .insert(marketplaceCredentials)
-    .values({
-      storeId: input.storeId,
-      ownerId: input.ownerId,
-      accessTokenEnc,
-      refreshTokenEnc,
-      expiresAt: input.expiresAt ?? null,
-      scopes: input.scopes ?? [],
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: marketplaceCredentials.storeId,
-      set: {
-        accessTokenEnc,
-        refreshTokenEnc,
-        expiresAt: input.expiresAt ?? null,
-        scopes: input.scopes ?? [],
-        updatedAt: new Date(),
-        ownerId: input.ownerId,
-      },
-    });
+  await getDb().marketplaceCredential.upsert({
+    where: { storeId: input.storeId },
+    create: { storeId: input.storeId, ...data },
+    update: data,
+  });
 }
 
 export async function loadMarketplaceCredentials(
   ownerId: string,
   storeId: string,
 ): Promise<StoredMarketplaceCredentials | null> {
-  const [row] = await getDb()
-    .select()
-    .from(marketplaceCredentials)
-    .where(
-      and(
-        eq(marketplaceCredentials.ownerId, ownerId),
-        eq(marketplaceCredentials.storeId, storeId),
-      ),
-    )
-    .limit(1);
-
+  const row = await getDb().marketplaceCredential.findFirst({
+    where: { ownerId, storeId },
+  });
   if (!row) return null;
 
   const cipher = getCredentialCipher();

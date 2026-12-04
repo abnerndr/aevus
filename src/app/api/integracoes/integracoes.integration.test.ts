@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import { POST as register } from "../auth/cadastro/route";
 import { GET as getSettings } from "../configuracoes/route";
@@ -68,32 +68,32 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sync_logs
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM marketplace_credentials
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM stores
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sessions
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM user_preferences
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
+    await getPool().query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
   });
 
   afterAll(() => {
@@ -229,7 +229,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
   it("persists encrypted credentials with shop_cipher extras without exposing them in public DTO", async () => {
     const auth = await account();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'tiktok_shop', 'Loja TT', 'shop-1', 'connected')`,
       [storeId, auth.ownerId],
@@ -252,7 +252,7 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
     expect(loaded?.refreshToken).toBe("refresh-live");
     expect(loaded?.extras.shopCipher).toBe("cipher-secret");
 
-    const raw = await getDb().$client.query(
+    const raw = await getPool().query(
       `SELECT access_token_enc, refresh_token_enc FROM marketplace_credentials WHERE store_id = $1`,
       [storeId],
     );

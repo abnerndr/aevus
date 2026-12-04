@@ -1,17 +1,15 @@
 import { Duplex } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
-import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { expect, it, vi } from "vitest";
-import { getDb } from "@/db/client";
-import * as schema from "@/db/schema";
+import { getPool } from "@/db/client";
 import { GET } from "./route";
 
-vi.mock("@/db/client", () => ({ getDb: vi.fn() }));
+vi.mock("@/db/client", () => ({ getPool: vi.fn() }));
 
 it("reports readiness after a successful PostgreSQL query", async () => {
   const query = vi.fn().mockResolvedValue({ rows: [] });
-  vi.mocked(getDb).mockReturnValue({ $client: { query } } as unknown as ReturnType<typeof getDb>);
+  vi.mocked(getPool).mockReturnValue({ query } as unknown as ReturnType<typeof getPool>);
 
   const response = await GET();
 
@@ -26,7 +24,7 @@ it("reports readiness after a successful PostgreSQL query", async () => {
 
 it("reports unavailable without disclosing database errors", async () => {
   const query = vi.fn().mockRejectedValue(new Error("private-database.example"));
-  vi.mocked(getDb).mockReturnValue({ $client: { query } } as unknown as ReturnType<typeof getDb>);
+  vi.mocked(getPool).mockReturnValue({ query } as unknown as ReturnType<typeof getPool>);
 
   const response = await GET();
 
@@ -70,7 +68,7 @@ it("reports unavailable when an established PostgreSQL connection stops answerin
     },
   );
   const pool = new Pool({ stream: () => stream, connectionTimeoutMillis: 3_000 });
-  vi.mocked(getDb).mockReturnValue(drizzle(pool, { schema }));
+  vi.mocked(getPool).mockReturnValue(pool);
 
   const deadline = new AbortController();
   try {

@@ -9,18 +9,19 @@
 
 ```bash
 npm run db:migrate
-npm run db:seed
 ```
 
-Os comandos aceitam variáveis já exportadas ou carregadas de `.env` e `.env.local`. A variável exportada tem prioridade, seguida pelo valor em `.env.local`. Execute as migrations uma vez por implantação, antes de iniciar a aplicação. Os comandos de banco usam as dependências de desenvolvimento do projeto.
+`db:migrate` aplica as migrations do Prisma e, em seguida, o seed. O seed cria o administrador (`ADMIN_EMAIL`, `ADMIN_PASSWORD`, `ADMIN_NAME`) se o e-mail ainda não existir e insere os quatro exemplos de taxa que faltarem. A subida do Next.js repete o seed, que é idempotente e não troca a senha de uma conta já criada. `npm run db:seed` executa só o seed.
 
-Ao alterar [o schema Drizzle](../src/db/schema.ts), gere a próxima migration com `npm run db:generate -- --name=descricao-da-mudanca`. Revise o SQL, aplique em um banco de teste e versione o SQL e os metadados gerados em `drizzle/`. [Guia de migrations do Drizzle](https://orm.drizzle.team/docs/migrations)
+Os comandos aceitam variáveis já exportadas ou carregadas de `.env` e `.env.local`. A variável exportada tem prioridade, seguida pelo valor em `.env.local`. Execute as migrations uma vez por implantação, antes de iniciar a aplicação.
+
+O modelo fica em [prisma/schema.prisma](../prisma/schema.prisma). Para uma mudança de schema, rode `npx prisma migrate dev --name descricao-da-mudanca`, revise o SQL e versione a pasta nova em `prisma/migrations`. O SQL inicial também guarda checks, o índice `lower(email)`, o índice parcial de `provider_ref` e `UNIQUE NULLS NOT DISTINCT` em `fee_rules`. Não aceite um diff que apague esses objetos. Um banco que já recebeu as migrations antigas do Drizzle é marcado como baseline da migration inicial; só a coluna `users.role` é aplicada em seguida.
 
 ## Dados e escopo
 
 | Entidades | Contrato |
 | --- | --- |
-| `users`, `sessions`, `user_preferences` | E-mail único sem distinção entre maiúsculas e minúsculas. Sessões persistem o hash do token e sua validade. O tema padrão é `system`. |
+| `users`, `sessions`, `user_preferences` | E-mail único sem distinção entre maiúsculas e minúsculas. Papel `admin` ou `seller`. Sessões persistem o hash do token e sua validade. O tema padrão é `system`. |
 | `stores`, `marketplace_credentials` | Canais `mercado_livre`, `shopee` e `tiktok_shop`. A conta externa pode ser preenchida ao conectar a loja. Cada loja tem até um registro de credenciais. |
 | `products`, `product_listings` | SKU único por usuário. Imagens são URLs. Peso em gramas e dimensões em centímetros. Um anúncio por par produto e loja, com categoria, atributos e metadados de publicação. Colunas `stock_sync_*` guardam quantidade desejada, versão monotônica e erro/pendência da sincronização de estoque entre canais. |
 | `fee_rules` | Uma regra por usuário, canal, tipo de anúncio e categoria. `categoryId = null` indica a regra geral daquele tipo. O seed insere quatro exemplos com `ownerId = null` e `exampleLabel` preenchido. |
@@ -46,6 +47,6 @@ O formato `v1.<nonce>.<tag>.<ciphertext>` usa AES-256-GCM e campos Base64URL. A 
 
 Em um banco de testes que já recebeu as migrations, configure `TEST_DATABASE_URL` e execute `npm test`. Os testes de integridade criam dados apenas dentro de transações revertidas ao fim de cada caso; o helper libera (e descarta, se o `ROLLBACK` falhar) o client do pool para não travar `pool.end()`. Sem essa variável, a suíte executa os testes unitários.
 
-## Advisory de desenvolvimento (esbuild / Drizzle Kit)
+## Administrador
 
-`npm audit` pode listar um aviso moderado do servidor de desenvolvimento do esbuild 0.18.x puxado pelo `drizzle-kit`. Isso **não** afeta `db:migrate`, `db:seed`, `test` nem o build de produção (`npm audit --omit=dev` = 0). Acompanhe atualizações do Drizzle Kit; não faça downgrade automático. Detalhes em [arquitetura.md](./arquitetura.md).
+O seed usa `ADMIN_EMAIL`, `ADMIN_PASSWORD` e `ADMIN_NAME`. Fora de produção, a omissão da senha usa `altere-esta-senha`. Em `NODE_ENV=production` a senha é obrigatória. A aba **Usuários** aparece só para `admin` e cria contas `seller` ou `admin`. O cadastro público continua criando vendedores.

@@ -1,18 +1,11 @@
 import "server-only";
 
-import { and, eq, sql } from "drizzle-orm";
 import { randomUUID } from "node:crypto";
 
 import { getDb } from "@/db/client";
-import {
-  fiscalProfiles,
-  focusIssuers,
-  invoices,
-  orderItems,
-  orders,
-  products,
-  stores,
-} from "@/db/schema";
+import { jsonObject } from "@/db/json";
+import type { FiscalAddress } from "@/db/types";
+import type { Invoice, Prisma } from "@/generated/prisma/client";
 import {
   buildFocusNfePayload,
   createFocusNfeClient,
@@ -71,7 +64,7 @@ function statusLabel(status: InvoicePublic["status"]) {
   }
 }
 
-function toPublic(row: typeof invoices.$inferSelect): InvoicePublic {
+function toPublic(row: Invoice): InvoicePublic {
   return {
     id: row.id,
     orderId: row.orderId,
@@ -111,7 +104,7 @@ function buildProviderRef(orderId: string) {
 function applyDocumentToRow(
   doc: FocusNfeDocument,
   client: FocusNfeClient,
-): Partial<typeof invoices.$inferInsert> {
+): Prisma.InvoiceUpdateInput {
   const status = client.mapDocumentStatus(doc);
   return {
     status,
@@ -141,16 +134,16 @@ async function scheduleMarketplaceDelivery(input: {
 }) {
   const now = new Date();
   if (input.environment !== "producao") {
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: input.invoiceId, ownerId: input.ownerId },
+      data: {
         deliveryStatus: "blocked_homolog",
         deliveryError:
           "NF-e de homologação (Focus) não pode ser enviada a marketplaces de produção como nota válida. Configure FOCUS_NFE_ENVIRONMENT=producao e XML autorizado de produção, com a flag ALLOW_INVOICE_UPLOAD do canal.",
         deliveryDueAt: null,
         updatedAt: now,
-      })
-      .where(and(eq(invoices.id, input.invoiceId), eq(invoices.ownerId, input.ownerId)));
+      },
+    });
     return;
   }
 
@@ -159,15 +152,15 @@ async function scheduleMarketplaceDelivery(input: {
       ? new Date(now.getTime() + SHOPEE_DELAY_MS)
       : now;
 
-  await getDb()
-    .update(invoices)
-    .set({
+  await getDb().invoice.updateMany({
+    where: { id: input.invoiceId, ownerId: input.ownerId },
+    data: {
       deliveryStatus: input.channel === "shopee" ? "scheduled" : "pending",
       deliveryDueAt: dueAt,
       deliveryError: null,
       updatedAt: now,
-    })
-    .where(and(eq(invoices.id, input.invoiceId), eq(invoices.ownerId, input.ownerId)));
+    },
+  });
 }
 
 /**
@@ -181,16 +174,14 @@ export async function claimInvoiceEmission(input: {
   | { ok: true; invoiceId: string; providerRef: string; reused: boolean }
   | { ok: false; code: string; message: string; invoiceId?: string }
 > {
-  return getDb().transaction(async (tx) => {
-    const [order] = await tx
-      .select({
-        id: orders.id,
-        invoiceId: orders.invoiceId,
-      })
-      .from(orders)
-      .where(and(eq(orders.id, input.orderId), eq(orders.ownerId, input.ownerId)))
-      .for("update")
-      .limit(1);
+  return getDb().$transaction(async (tx) => {
+    const [order] = await tx.$queryRaw<Array<{ id: string; invoiceId: string | null }>>`
+      SELECT id, invoice_id AS "invoiceId"
+      FROM orders
+      WHERE id = CAST(${input.orderId} AS uuid)
+        AND owner_id = CAST(${input.ownerId} AS uuid)
+      FOR UPDATE
+    `;
 
     if (!order) {
       return {
@@ -201,17 +192,31 @@ export async function claimInvoiceEmission(input: {
     }
 
     if (order.invoiceId) {
-      const [existing] = await tx
-        .select()
-        .from(invoices)
-        .where(
-          and(
-            eq(invoices.id, order.invoiceId),
-            eq(invoices.ownerId, input.ownerId),
-          ),
-        )
-        .for("update")
-        .limit(1);
+      const [existing] = await tx.$queryRaw<Invoice[]>`
+        SELECT
+          id,
+          owner_id AS "ownerId",
+          order_id AS "orderId",
+          provider_ref AS "providerRef",
+          access_key AS "accessKey",
+          number,
+          series,
+          status,
+          xml_url AS "xmlUrl",
+          danfe_url AS "danfeUrl",
+          error_message AS "errorMessage",
+          delivery_status AS "deliveryStatus",
+          delivery_due_at AS "deliveryDueAt",
+          delivery_attempts AS "deliveryAttempts",
+          delivery_error AS "deliveryError",
+          cancellation_allowed AS "cancellationAllowed",
+          created_at AS "createdAt",
+          updated_at AS "updatedAt"
+        FROM invoices
+        WHERE id = CAST(${order.invoiceId} AS uuid)
+          AND owner_id = CAST(${input.ownerId} AS uuid)
+        FOR UPDATE
+      `;
 
       if (existing) {
         if (existing.status === "authorized") {
@@ -245,21 +250,20 @@ export async function claimInvoiceEmission(input: {
     }
 
     const providerRef = buildProviderRef(input.orderId);
-    const [inserted] = await tx
-      .insert(invoices)
-      .values({
+    const inserted = await tx.invoice.create({
+      data: {
         ownerId: input.ownerId,
         orderId: input.orderId,
         providerRef,
         status: "pending",
         deliveryStatus: "none",
-      })
-      .returning();
+      },
+    });
 
-    await tx
-      .update(orders)
-      .set({ invoiceId: inserted.id, updatedAt: new Date() })
-      .where(and(eq(orders.id, input.orderId), eq(orders.ownerId, input.ownerId)));
+    await tx.order.updateMany({
+      where: { id: input.orderId, ownerId: input.ownerId },
+      data: { invoiceId: inserted.id },
+    });
 
     return {
       ok: true as const,
@@ -289,31 +293,21 @@ export async function emitInvoiceForOrder(input: {
     return { ok: false, code: issuerResult.code, message: issuerResult.message };
   }
 
-  const [order] = await getDb()
-    .select({
-      id: orders.id,
-      ownerId: orders.ownerId,
-      totalAmountCents: orders.totalAmountCents,
-      discountCents: orders.discountCents,
-      freightCents: orders.freightCents,
-      buyerData: orders.buyerData,
-      metadata: orders.metadata,
-      channel: stores.channel,
-    })
-    .from(orders)
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .where(and(eq(orders.id, input.orderId), eq(orders.ownerId, input.ownerId)))
-    .limit(1);
+  const orderRow = await getDb().order.findFirst({
+    where: { id: input.orderId, ownerId: input.ownerId },
+  });
+  const orderStore = orderRow
+    ? await getDb().store.findFirst({ where: { id: orderRow.storeId, ownerId: input.ownerId } })
+    : null;
+  const order = orderRow && orderStore
+    ? { ...orderRow, channel: orderStore.channel, metadata: jsonObject(orderRow.metadata) }
+    : null;
 
   if (!order) {
     return { ok: false, code: "PEDIDO_NAO_ENCONTRADO", message: "Pedido não encontrado." };
   }
 
-  const [profile] = await getDb()
-    .select()
-    .from(fiscalProfiles)
-    .where(eq(fiscalProfiles.ownerId, input.ownerId))
-    .limit(1);
+  const profile = await getDb().fiscalProfile.findUnique({ where: { ownerId: input.ownerId } });
   if (!profile) {
     return {
       ok: false,
@@ -322,24 +316,29 @@ export async function emitInvoiceForOrder(input: {
     };
   }
 
-  const lines = await getDb()
-    .select({
-      id: orderItems.id,
-      title: orderItems.title,
-      quantity: orderItems.quantity,
-      unitPriceCents: orderItems.unitPriceCents,
-      productId: orderItems.productId,
-      productTitle: products.title,
-      productSku: products.sku,
-      ncm: products.ncm,
-      origin: products.origin,
+  const itemRows = await getDb().orderItem.findMany({
+    where: { orderId: input.orderId, ownerId: input.ownerId },
+  });
+  const lineProducts = itemRows.some((item) => item.productId)
+    ? await getDb().product.findMany({
+      where: {
+        ownerId: input.ownerId,
+        id: { in: itemRows.flatMap((item) => item.productId ? [item.productId] : []) },
+      },
+      select: { id: true, title: true, sku: true, ncm: true, origin: true },
     })
-    .from(orderItems)
-    .leftJoin(
-      products,
-      and(eq(products.id, orderItems.productId), eq(products.ownerId, orderItems.ownerId)),
-    )
-    .where(and(eq(orderItems.orderId, input.orderId), eq(orderItems.ownerId, input.ownerId)));
+    : [];
+  const lineProductById = new Map(lineProducts.map((product) => [product.id, product]));
+  const lines = itemRows.map((item) => {
+    const product = item.productId ? lineProductById.get(item.productId) : undefined;
+    return {
+      ...item,
+      productTitle: product?.title ?? null,
+      productSku: product?.sku ?? null,
+      ncm: product?.ncm ?? null,
+      origin: product?.origin ?? null,
+    };
+  });
 
   const buyerData = partyRecord(order.buyerData) ?? {};
   const recipient =
@@ -361,7 +360,7 @@ export async function emitInvoiceForOrder(input: {
       razaoSocial: profile.razaoSocial,
       ie: profile.ie,
       crt: profile.crt === 4 ? 4 : 1,
-      address: profile.address,
+      address: profile.address as FiscalAddress,
     },
     recipient: {
       name: textField(recipient?.name) ?? "",
@@ -479,15 +478,14 @@ export async function emitInvoiceForOrder(input: {
 
       // Ambiguous POST + failed consult: keep pending + same provider_ref.
       // Never reject — a new claim would mint another Focus note.
-      await getDb()
-        .update(invoices)
-        .set({
+      await getDb().invoice.updateMany({
+        where: { id: claim.invoiceId, ownerId: input.ownerId },
+        data: {
           status: "pending",
           errorMessage:
             "Emissão em andamento ou sem confirmação da Focus. Tente novamente em instantes — a mesma referência será reutilizada.",
-          updatedAt: new Date(),
-        })
-        .where(and(eq(invoices.id, claim.invoiceId), eq(invoices.ownerId, input.ownerId)));
+        },
+      });
 
       const invoice = await getInvoice(input.ownerId, claim.invoiceId);
       return {
@@ -500,14 +498,13 @@ export async function emitInvoiceForOrder(input: {
     }
 
     // Clear non-ambiguous Focus failures (e.g. 4xx) → rejected.
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: claim.invoiceId, ownerId: input.ownerId },
+      data: {
         status: "rejected",
         errorMessage: emitted.message,
-        updatedAt: new Date(),
-      })
-      .where(and(eq(invoices.id, claim.invoiceId), eq(invoices.ownerId, input.ownerId)));
+      },
+    });
 
     const invoice = await getInvoice(input.ownerId, claim.invoiceId);
     return {
@@ -540,10 +537,10 @@ async function persistFocusDocument(input: {
   environment: string;
 }) {
   const patch = applyDocumentToRow(input.doc, input.client);
-  await getDb()
-    .update(invoices)
-    .set(patch)
-    .where(and(eq(invoices.id, input.invoiceId), eq(invoices.ownerId, input.ownerId)));
+  await getDb().invoice.updateMany({
+    where: { id: input.invoiceId, ownerId: input.ownerId },
+    data: patch,
+  });
 
   if (input.client.mapDocumentStatus(input.doc) === "authorized") {
     await scheduleMarketplaceDelivery({
@@ -556,21 +553,15 @@ async function persistFocusDocument(input: {
 }
 
 export async function getInvoice(ownerId: string, invoiceId: string) {
-  const [row] = await getDb()
-    .select()
-    .from(invoices)
-    .where(and(eq(invoices.id, invoiceId), eq(invoices.ownerId, ownerId)))
-    .limit(1);
+  const row = await getDb().invoice.findFirst({ where: { id: invoiceId, ownerId } });
   return row ? toPublic(row) : null;
 }
 
 export async function getInvoiceByOrder(ownerId: string, orderId: string) {
-  const [row] = await getDb()
-    .select()
-    .from(invoices)
-    .where(and(eq(invoices.orderId, orderId), eq(invoices.ownerId, ownerId)))
-    .orderBy(sql`${invoices.createdAt} desc`)
-    .limit(1);
+  const row = await getDb().invoice.findFirst({
+    where: { orderId, ownerId },
+    orderBy: { createdAt: "desc" },
+  });
   return row ? toPublic(row) : null;
 }
 
@@ -594,19 +585,20 @@ export async function cancelInvoiceForOrder(input: {
     };
   }
 
-  const [row] = await getDb()
-    .select({
-      invoice: invoices,
-      channel: stores.channel,
-      environment: focusIssuers.environment,
-    })
-    .from(invoices)
-    .innerJoin(orders, and(eq(orders.id, invoices.orderId), eq(orders.ownerId, invoices.ownerId)))
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .leftJoin(focusIssuers, eq(focusIssuers.ownerId, invoices.ownerId))
-    .where(and(eq(invoices.orderId, input.orderId), eq(invoices.ownerId, input.ownerId)))
-    .orderBy(sql`${invoices.createdAt} desc`)
-    .limit(1);
+  const currentInvoice = await getDb().invoice.findFirst({
+    where: { orderId: input.orderId, ownerId: input.ownerId },
+    orderBy: { createdAt: "desc" },
+  });
+  const order = currentInvoice
+    ? await getDb().order.findFirst({ where: { id: currentInvoice.orderId, ownerId: input.ownerId } })
+    : null;
+  const store = order
+    ? await getDb().store.findFirst({ where: { id: order.storeId, ownerId: input.ownerId } })
+    : null;
+  const issuer = await getDb().focusIssuer.findUnique({ where: { ownerId: input.ownerId } });
+  const row = currentInvoice && order && store
+    ? { invoice: currentInvoice, channel: store.channel, environment: issuer?.environment ?? null }
+    : null;
 
   if (!row) {
     return {
@@ -715,19 +707,22 @@ export async function applyFocusWebhook(input: {
     };
   }
 
-  const [invoice] = await getDb()
-    .select({
-      id: invoices.id,
-      ownerId: invoices.ownerId,
-      providerRef: invoices.providerRef,
-      status: invoices.status,
-      channel: stores.channel,
-    })
-    .from(invoices)
-    .innerJoin(orders, and(eq(orders.id, invoices.orderId), eq(orders.ownerId, invoices.ownerId)))
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .where(eq(invoices.providerRef, input.ref))
-    .limit(1);
+  const invoiceRow = await getDb().invoice.findFirst({ where: { providerRef: input.ref } });
+  const invoiceOrder = invoiceRow
+    ? await getDb().order.findFirst({ where: { id: invoiceRow.orderId, ownerId: invoiceRow.ownerId } })
+    : null;
+  const invoiceStore = invoiceOrder
+    ? await getDb().store.findFirst({ where: { id: invoiceOrder.storeId, ownerId: invoiceRow!.ownerId } })
+    : null;
+  const invoice = invoiceRow && invoiceOrder && invoiceStore
+    ? {
+      id: invoiceRow.id,
+      ownerId: invoiceRow.ownerId,
+      providerRef: invoiceRow.providerRef,
+      status: invoiceRow.status,
+      channel: invoiceStore.channel,
+    }
+    : null;
 
   if (!invoice || !invoice.providerRef) {
     return {
@@ -738,11 +733,7 @@ export async function applyFocusWebhook(input: {
     };
   }
 
-  const [issuer] = await getDb()
-    .select()
-    .from(focusIssuers)
-    .where(eq(focusIssuers.ownerId, invoice.ownerId))
-    .limit(1);
+  const issuer = await getDb().focusIssuer.findUnique({ where: { ownerId: invoice.ownerId } });
   if (!issuer) {
     return {
       ok: false,
@@ -808,11 +799,9 @@ export async function downloadInvoiceFile(input: {
   | { ok: true; bytes: Buffer; contentType: string; filename: string }
   | { ok: false; code: string; message: string; status: number }
 > {
-  const [row] = await getDb()
-    .select()
-    .from(invoices)
-    .where(and(eq(invoices.id, input.invoiceId), eq(invoices.ownerId, input.ownerId)))
-    .limit(1);
+  const row = await getDb().invoice.findFirst({
+    where: { id: input.invoiceId, ownerId: input.ownerId },
+  });
   if (!row) {
     return { ok: false, code: "NFE_NAO_ENCONTRADA", message: "Nota não encontrada.", status: 404 };
   }
@@ -907,21 +896,26 @@ export async function deliverInvoiceToMarketplace(input: {
   transport?: FocusHttpTransport;
   force?: boolean;
 }): Promise<{ ok: true } | { ok: false; code: string; message: string }> {
-  const [row] = await getDb()
-    .select({
-      invoice: invoices,
-      externalOrderId: orders.externalOrderId,
-      metadata: orders.metadata,
-      storeId: orders.storeId,
-      channel: stores.channel,
-      environment: focusIssuers.environment,
-    })
-    .from(invoices)
-    .innerJoin(orders, and(eq(orders.id, invoices.orderId), eq(orders.ownerId, invoices.ownerId)))
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .leftJoin(focusIssuers, eq(focusIssuers.ownerId, invoices.ownerId))
-    .where(and(eq(invoices.id, input.invoiceId), eq(invoices.ownerId, input.ownerId)))
-    .limit(1);
+  const invoice = await getDb().invoice.findFirst({
+    where: { id: input.invoiceId, ownerId: input.ownerId },
+  });
+  const order = invoice
+    ? await getDb().order.findFirst({ where: { id: invoice.orderId, ownerId: input.ownerId } })
+    : null;
+  const store = order
+    ? await getDb().store.findFirst({ where: { id: order.storeId, ownerId: input.ownerId } })
+    : null;
+  const issuer = await getDb().focusIssuer.findUnique({ where: { ownerId: input.ownerId } });
+  const row = invoice && order && store
+    ? {
+      invoice,
+      externalOrderId: order.externalOrderId,
+      metadata: order.metadata,
+      storeId: order.storeId,
+      channel: store.channel,
+      environment: issuer?.environment ?? null,
+    }
+    : null;
 
   if (!row) {
     return { ok: false, code: "NFE_NAO_ENCONTRADA", message: "Nota não encontrada." };
@@ -935,15 +929,14 @@ export async function deliverInvoiceToMarketplace(input: {
   }
 
   if (row.environment !== "producao") {
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: input.invoiceId, ownerId: input.ownerId },
+      data: {
         deliveryStatus: "blocked_homolog",
         deliveryError:
           "Pré-requisito: Focus em produção com XML autorizado (tpAmb=1). Homologação não é enviada aos marketplaces.",
-        updatedAt: new Date(),
-      })
-      .where(eq(invoices.id, input.invoiceId));
+      },
+    });
     return {
       ok: false,
       code: "ENTREGA_BLOQUEADA_HOMOLOG",
@@ -978,14 +971,13 @@ export async function deliverInvoiceToMarketplace(input: {
 
   const xml = downloaded.bytes.toString("utf8");
   if (isHomologationXml(xml)) {
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: input.invoiceId, ownerId: input.ownerId },
+      data: {
         deliveryStatus: "blocked_homolog",
         deliveryError: "XML com tpAmb=2 (homologação SEFAZ) bloqueado para upload em marketplace.",
-        updatedAt: new Date(),
-      })
-      .where(eq(invoices.id, input.invoiceId));
+      },
+    });
     return {
       ok: false,
       code: "XML_HOMOLOGACAO",
@@ -999,15 +991,14 @@ export async function deliverInvoiceToMarketplace(input: {
     partyRecord(row.metadata) ?? {},
   );
   if (!target) {
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: input.invoiceId, ownerId: input.ownerId },
+      data: {
         deliveryStatus: "failed",
         deliveryError: "Pedido sem identificador de envio/pacote exigido pelo canal.",
         deliveryAttempts: row.invoice.deliveryAttempts + 1,
-        updatedAt: new Date(),
-      })
-      .where(eq(invoices.id, input.invoiceId));
+      },
+    });
     return {
       ok: false,
       code: "ALVO_MARKETPLACE",
@@ -1021,16 +1012,15 @@ export async function deliverInvoiceToMarketplace(input: {
     channel: row.channel,
   });
   if (!creds.ok) {
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: input.invoiceId, ownerId: input.ownerId },
+      data: {
         deliveryStatus: "failed",
         deliveryError: creds.message,
         deliveryAttempts: row.invoice.deliveryAttempts + 1,
         deliveryDueAt: new Date(Date.now() + 60_000),
-        updatedAt: new Date(),
-      })
-      .where(eq(invoices.id, input.invoiceId));
+      },
+    });
     return { ok: false, code: creds.code, message: creds.message };
   }
 
@@ -1057,29 +1047,27 @@ export async function deliverInvoiceToMarketplace(input: {
   });
 
   if (!uploaded.ok) {
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.updateMany({
+      where: { id: input.invoiceId, ownerId: input.ownerId },
+      data: {
         deliveryStatus: "failed",
         deliveryError: uploaded.message,
         deliveryAttempts: row.invoice.deliveryAttempts + 1,
         deliveryDueAt: new Date(Date.now() + 60_000),
-        updatedAt: new Date(),
-      })
-      .where(eq(invoices.id, input.invoiceId));
+      },
+    });
     return { ok: false, code: uploaded.code, message: uploaded.message };
   }
 
-  await getDb()
-    .update(invoices)
-    .set({
+  await getDb().invoice.updateMany({
+    where: { id: input.invoiceId, ownerId: input.ownerId },
+    data: {
       deliveryStatus: "delivered",
       deliveryError: null,
       deliveryAttempts: row.invoice.deliveryAttempts + 1,
       deliveryDueAt: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(invoices.id, input.invoiceId));
+    },
+  });
 
   return { ok: true };
 }
@@ -1094,8 +1082,7 @@ async function claimDueInvoiceDeliveryJobs(input: {
 }): Promise<Array<{ id: string; ownerId: string }>> {
   const leaseUntil = new Date(input.now.getTime() + DELIVERY_CLAIM_LEASE_MS);
 
-  return getDb().transaction(async (tx) => {
-    const claimed = await tx.execute(sql`
+  return getDb().$transaction(async (tx) => tx.$queryRaw<Array<{ id: string; ownerId: string }>>`
       WITH due AS (
         SELECT id
         FROM invoices
@@ -1114,10 +1101,6 @@ async function claimDueInvoiceDeliveryJobs(input: {
       WHERE i.id = due.id
       RETURNING i.id, i.owner_id AS "ownerId"
     `);
-
-    const result = claimed as unknown as { rows?: Array<{ id: string; ownerId: string }> };
-    return Array.isArray(result.rows) ? result.rows : [];
-  });
 }
 
 /**

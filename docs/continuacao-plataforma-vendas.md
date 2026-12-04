@@ -94,7 +94,7 @@ Arquivos já entregues pela T05:
 
 ### Stack e layout — T01
 
-Next App Router com TypeScript, Tailwind, shadcn/Radix, React Hook Form + Zod, TanStack Query, Sonner, Drizzle/PostgreSQL e Vitest. Consulte `package.json` e o lockfile; não reinstale ou atualize versões sem necessidade.
+Next App Router com TypeScript, Tailwind, shadcn/Radix, React Hook Form + Zod, TanStack Query, Sonner, Prisma/PostgreSQL e Vitest. Consulte `package.json` e o lockfile; não reinstale ou atualize versões sem necessidade.
 
 Rotas do painel: `/`, `/produtos`, `/pedidos`, `/notas-fiscais`, `/integracoes`, `/configuracoes`, agrupadas em `(painel)`. `/login` e `/cadastro` ficam em `(conta)`.
 
@@ -227,7 +227,7 @@ Não são motivo para refazer T01–T04. Ler as linhas completas no ledger e lev
 - Helper de teste PostgreSQL: garantir liberação do cliente mesmo se ROLLBACK falhar.
 - CLI do banco emite mensagens de `.env` ausente mesmo com configuração fornecida pelo ambiente.
 - ESLint9 está fixado por compatibilidade de peers; aviso de depreciação na instalação.
-- Advisory de esbuild transitivo nas ferramentas de desenvolvimento do Drizzle Kit; não foi encontrado na dependência de produção. Não fazer downgrade automático sugerido por audit sem avaliar.
+- O ORM é Prisma. Checks e índices especiais ficam no SQL de `prisma/migrations`; revise o diff de `migrate dev` antes de versionar.
 - Lint varre auxiliares ignorados de `.superpowers`; enquanto existirem, usar `npm run lint -- --ignore-pattern '.superpowers/**'`. Reavaliar comando normal na limpeza final.
 - `parseJsonBody` entrega undefined ao schema em JSON malformado; schemas atuais rejeitam, mas um schema raiz opcional/default poderia aceitar. Corrigir quando pertinente ou na triagem final.
 

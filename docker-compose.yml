@@ -24,6 +24,9 @@ services:
       target: migration
     environment:
       DATABASE_URL: *database-url
+      ADMIN_NAME: ${ADMIN_NAME:-Administrador}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@aevus.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-altere-esta-senha}
     depends_on:
       postgres:
         condition: service_healthy
@@ -49,6 +52,9 @@ services:
       FOCUS_NFE_ENVIRONMENT: ${FOCUS_NFE_ENVIRONMENT:-homologacao}
       FOCUS_NFE_WEBHOOK_SECRET: ${FOCUS_NFE_WEBHOOK_SECRET:-}
       INVOICE_DELIVERY_WORKER_SECRET: ${INVOICE_DELIVERY_WORKER_SECRET:-}
+      ADMIN_NAME: ${ADMIN_NAME:-Administrador}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@aevus.local}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-altere-esta-senha}
     depends_on:
       postgres:
         condition: service_healthy

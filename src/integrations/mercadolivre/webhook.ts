@@ -1,7 +1,4 @@
-import { and, eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { stores } from "@/db/schema";
 import { getMercadoLivreConfig } from "@/integrations/mercadolivre/config";
 import { createMercadoLivreClient } from "@/integrations/mercadolivre/client";
 import { defaultMlTransport, type MlHttpTransport } from "@/integrations/mercadolivre/http";
@@ -90,17 +87,13 @@ export async function processMercadoLivreNotification(
     };
   }
 
-  const [store] = await getDb()
-    .select()
-    .from(stores)
-    .where(
-      and(
-        eq(stores.channel, "mercado_livre"),
-        eq(stores.externalShopId, userId),
-        eq(stores.status, "connected"),
-      ),
-    )
-    .limit(1);
+  const store = await getDb().store.findFirst({
+    where: {
+      channel: "mercado_livre",
+      externalShopId: userId,
+      status: "connected",
+    },
+  });
 
   if (!store) {
     return {

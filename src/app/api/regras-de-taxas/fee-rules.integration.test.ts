@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import type { FeeRule, FeeRuleInput } from "@/schemas/fee-rules";
 import { findFeeRule } from "@/services/pricing";
@@ -82,7 +82,7 @@ describe.skipIf(!databaseUrl)("private fee rules in PostgreSQL", () => {
   beforeAll(async () => {
     vi.stubEnv("DATABASE_URL", databaseUrl);
     vi.stubEnv("APP_URL", appUrl);
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO fee_rules (id, channel, listing_type, commission_bps, fixed_fee_cents, shipping_estimate_cents, example_label)
        VALUES ($1, $2, $3, $4, $5, $6, 'Modelo de teste')`,
       [templateId, defaults.channel, defaults.listingType, defaults.commissionBps,
@@ -91,12 +91,12 @@ describe.skipIf(!databaseUrl)("private fee rules in PostgreSQL", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query("DELETE FROM users WHERE email LIKE $1", ["%" + emailSuffix]);
+    await getPool().query("DELETE FROM users WHERE email LIKE $1", ["%" + emailSuffix]);
   });
 
   afterAll(async () => {
-    await getDb().$client.query("DELETE FROM fee_rules WHERE id = $1", [templateId]);
-    await getDb().$client.end();
+    await getPool().query("DELETE FROM fee_rules WHERE id = $1", [templateId]);
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 

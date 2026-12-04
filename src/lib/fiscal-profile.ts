@@ -1,9 +1,9 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { fiscalProfiles } from "@/db/schema";
+import { toInputJson } from "@/db/json";
+import type { FiscalAddress } from "@/db/types";
+import { Prisma } from "@/generated/prisma/client";
 import { CertificateA1Error, validatePkcs12A1 } from "@/lib/certificate-a1";
 import { getCredentialCipher } from "@/lib/credential-crypto";
 import {
@@ -70,8 +70,21 @@ async function readCertificatePublic(
   }
 }
 
+type FiscalRow = {
+  taxRegime: FiscalProfilePublic["taxRegime"];
+  cnpj: string;
+  razaoSocial: string;
+  ie: string | null;
+  crt: number;
+  defaultCfop: string;
+  defaultCsosn: string;
+  address: Prisma.JsonValue;
+  certificateA1Enc: string | null;
+  certificatePasswordEnc: string | null;
+};
+
 function toPublic(
-  row: typeof fiscalProfiles.$inferSelect,
+  row: FiscalRow,
   certificate: FiscalProfilePublic["certificate"],
 ): FiscalProfilePublic {
   return {
@@ -82,18 +95,13 @@ function toPublic(
     crt: row.crt,
     defaultCfop: row.defaultCfop,
     defaultCsosn: row.defaultCsosn as FiscalProfileInput["defaultCsosn"],
-    address: row.address,
+    address: row.address as FiscalAddress,
     certificate,
   };
 }
 
 export async function getFiscalProfile(ownerId: string): Promise<FiscalProfilePublic | null> {
-  const [row] = await getDb()
-    .select()
-    .from(fiscalProfiles)
-    .where(eq(fiscalProfiles.ownerId, ownerId))
-    .limit(1);
-
+  const row = await getDb().fiscalProfile.findUnique({ where: { ownerId } });
   if (!row) return null;
 
   const certificate = await readCertificatePublic(
@@ -139,7 +147,6 @@ export async function saveFiscalProfile(
   }
 
   const values = {
-    ownerId,
     cnpj: profile.cnpj,
     razaoSocial: profile.razaoSocial,
     ie: profile.ie,
@@ -147,41 +154,22 @@ export async function saveFiscalProfile(
     crt: profile.crt,
     defaultCfop: profile.defaultCfop,
     defaultCsosn: profile.defaultCsosn,
-    address: profile.address,
+    address: toInputJson(profile.address),
     ...(certificate
       ? { certificateA1Enc: certificateA1Enc!, certificatePasswordEnc: certificatePasswordEnc! }
       : {}),
-    updatedAt: new Date(),
   };
 
-  const [saved] = await getDb()
-    .insert(fiscalProfiles)
-    .values({
+  const saved = await getDb().fiscalProfile.upsert({
+    where: { ownerId },
+    create: {
+      ownerId,
       ...values,
       certificateA1Enc: certificateA1Enc ?? null,
       certificatePasswordEnc: certificatePasswordEnc ?? null,
-    })
-    .onConflictDoUpdate({
-      target: fiscalProfiles.ownerId,
-      set: {
-        cnpj: values.cnpj,
-        razaoSocial: values.razaoSocial,
-        ie: values.ie,
-        taxRegime: values.taxRegime,
-        crt: values.crt,
-        defaultCfop: values.defaultCfop,
-        defaultCsosn: values.defaultCsosn,
-        address: values.address,
-        updatedAt: values.updatedAt,
-        ...(certificate
-          ? {
-              certificateA1Enc: certificateA1Enc!,
-              certificatePasswordEnc: certificatePasswordEnc!,
-            }
-          : {}),
-      },
-    })
-    .returning();
+    },
+    update: values,
+  });
 
   const certificatePublic = uploadedMeta
     ?? await readCertificatePublic(

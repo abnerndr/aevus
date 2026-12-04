@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import { upsertNormalizedOrder } from "@/services/orders";
 import { POST as register } from "../auth/cadastro/route";
@@ -60,19 +60,19 @@ async function seedStores(ownerId: string) {
   const storeShopee = randomUUID();
   const storeTiktok = randomUUID();
 
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO products (id, owner_id, sku, title, cost_price_cents, base_price_cents, stock)
      VALUES ($1, $2, $3, 'Camiseta', 2500, 7990, 3)`,
     [productId, ownerId, `SKU-${randomUUID().slice(0, 8)}`],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status) VALUES
       ($1, $4, 'mercado_livre', 'Loja ML', 'ml-dash', 'connected'),
       ($2, $4, 'shopee', 'Loja Shopee', 'sp-dash', 'connected'),
       ($3, $4, 'tiktok_shop', 'Loja TT', 'tt-dash', 'connected')`,
     [storeMl, storeShopee, storeTiktok, ownerId],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO product_listings
       (id, owner_id, product_id, store_id, external_item_id, listing_type, sale_price_cents, sync_status)
      VALUES
@@ -93,19 +93,19 @@ describe.skipIf(!databaseUrl)("dashboard aggregates in PostgreSQL", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM order_items
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       "DELETE FROM users WHERE email LIKE $1",
       ["%" + emailSuffix],
     );
   });
 
   afterAll(async () => {
-    await getDb().$client.end();
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 
@@ -318,14 +318,14 @@ describe.skipIf(!databaseUrl)("dashboard aggregates in PostgreSQL", () => {
 
     const invoiceA = randomUUID();
     const invoiceB = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO invoices (id, owner_id, order_id, status, delivery_status)
        VALUES
          ($1, $3, $4, 'rejected', 'none'),
          ($2, $3, $4, 'authorized', 'pending')`,
       [invoiceA, invoiceB, auth.ownerId, orderId],
     );
-    await getDb().$client.query(
+    await getPool().query(
       "UPDATE orders SET invoice_id = $1 WHERE id = $2 AND owner_id = $3",
       [invoiceB, orderId, auth.ownerId],
     );

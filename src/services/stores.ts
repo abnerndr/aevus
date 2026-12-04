@@ -1,9 +1,6 @@
 import "server-only";
 
-import { and, asc, eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { stores } from "@/db/schema";
 import { getChannelGuide } from "@/integrations/guides";
 import { getMarketplaceAdapter, marketplaceChannels } from "@/integrations/registry";
 import type { MarketplaceChannel } from "@/integrations/types";
@@ -16,7 +13,14 @@ const statusLabels = {
   error: "Erro",
 } as const;
 
-function toPublic(row: typeof stores.$inferSelect): StorePublic {
+function toPublic(row: {
+  id: string;
+  channel: StorePublic["channel"];
+  shopName: string;
+  externalShopId: string | null;
+  status: StorePublic["status"];
+  updatedAt: Date;
+}): StorePublic {
   return {
     id: row.id,
     channel: row.channel,
@@ -28,11 +32,10 @@ function toPublic(row: typeof stores.$inferSelect): StorePublic {
 }
 
 export async function listOwnerStores(ownerId: string): Promise<StorePublic[]> {
-  const rows = await getDb()
-    .select()
-    .from(stores)
-    .where(eq(stores.ownerId, ownerId))
-    .orderBy(asc(stores.channel), asc(stores.shopName));
+  const rows = await getDb().store.findMany({
+    where: { ownerId },
+    orderBy: [{ channel: "asc" }, { shopName: "asc" }],
+  });
   return rows.map(toPublic);
 }
 
@@ -86,11 +89,7 @@ export async function getStoreForOwner(
   ownerId: string,
   storeId: string,
 ): Promise<StorePublic | null> {
-  const [row] = await getDb()
-    .select()
-    .from(stores)
-    .where(and(eq(stores.ownerId, ownerId), eq(stores.id, storeId)))
-    .limit(1);
+  const row = await getDb().store.findFirst({ where: { ownerId, id: storeId } });
   return row ? toPublic(row) : null;
 }
 
@@ -100,43 +99,33 @@ export async function upsertPendingStore(input: {
   shopName: string;
   externalShopId?: string | null;
 }): Promise<StorePublic> {
-  const existing = await getDb()
-    .select()
-    .from(stores)
-    .where(
-      and(
-        eq(stores.ownerId, input.ownerId),
-        eq(stores.channel, input.channel),
-        input.externalShopId
-          ? eq(stores.externalShopId, input.externalShopId)
-          : eq(stores.shopName, input.shopName),
-      ),
-    )
-    .limit(1);
+  const existing = await getDb().store.findFirst({
+    where: {
+      ownerId: input.ownerId,
+      channel: input.channel,
+      ...(input.externalShopId
+        ? { externalShopId: input.externalShopId }
+        : { shopName: input.shopName }),
+    },
+  });
 
-  if (existing[0]) {
-    const [row] = await getDb()
-      .update(stores)
-      .set({
-        shopName: input.shopName,
-        status: "pending",
-        updatedAt: new Date(),
-      })
-      .where(and(eq(stores.id, existing[0].id), eq(stores.ownerId, input.ownerId)))
-      .returning();
+  if (existing) {
+    const row = await getDb().store.update({
+      where: { id: existing.id },
+      data: { shopName: input.shopName, status: "pending" },
+    });
     return toPublic(row);
   }
 
-  const [row] = await getDb()
-    .insert(stores)
-    .values({
+  const row = await getDb().store.create({
+    data: {
       ownerId: input.ownerId,
       channel: input.channel,
       shopName: input.shopName,
       externalShopId: input.externalShopId ?? null,
       status: "pending",
-    })
-    .returning();
+    },
+  });
   return toPublic(row);
 }
 
@@ -145,10 +134,27 @@ export async function markStoreStatus(
   storeId: string,
   status: StorePublic["status"],
 ): Promise<StorePublic | null> {
-  const [row] = await getDb()
-    .update(stores)
-    .set({ status, updatedAt: new Date() })
-    .where(and(eq(stores.ownerId, ownerId), eq(stores.id, storeId)))
-    .returning();
+  const result = await getDb().store.updateMany({
+    where: { ownerId, id: storeId },
+    data: { status },
+  });
+  if (result.count === 0) return null;
+  const row = await getDb().store.findFirst({ where: { ownerId, id: storeId } });
   return row ? toPublic(row) : null;
+}
+
+export async function markStoreConnected(input: {
+  ownerId: string;
+  storeId: string;
+  shopName: string;
+  externalShopId: string;
+}) {
+  await getDb().store.updateMany({
+    where: { id: input.storeId, ownerId: input.ownerId },
+    data: {
+      shopName: input.shopName,
+      externalShopId: input.externalShopId,
+      status: "connected",
+    },
+  });
 }

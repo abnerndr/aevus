@@ -12,7 +12,7 @@ Monólito Next.js (App Router) + PostgreSQL 16. Sem microserviços: um app, um b
 | `src/schemas` | Zod compartilhado entre React Hook Form e API. |
 | `src/services` | Regras de negócio testáveis (preço, estoque, pedidos, NF-e, dashboard). |
 | `src/integrations` | `MarketplaceAdapter` + adapters ML/Shopee/TikTok + cliente Focus NFe. |
-| `src/db` | Drizzle schema, cliente `pg`, migrate e seed. |
+| `src/db` | Cliente Prisma, pool `pg`, migrate e seed. |
 | `src/lib` | Auth/sessão, criptografia AES-GCM, redaction de logs, utilitários. |
 | `src/workers` | Poller DB-backed de entrega de NF-e aos marketplaces. |
 | `docs/` | Guias práticos (este arquivo, integrações, fiscal, deploy). |
@@ -58,9 +58,9 @@ Não há pasta `src/fiscal` separada: emissão e webhook ficam em `src/integrati
 
 Contratos HTTP e fixtures locais cobrem ML, Shopee, TikTok e Focus. Homologação ao vivo com credenciais reais **não** foi executada nesta entrega e não é bloqueio de código. Ver guias em `docs/integracoes/` e [focus-nfe.md](./focus-nfe.md).
 
-## Dependência de desenvolvimento (esbuild)
+## Banco
 
-`npm audit` pode reportar advisory moderado do servidor de desenvolvimento do **esbuild 0.18.x** na cadeia do `drizzle-kit` (`@esbuild-kit/*`). Os comandos entregues (`db:migrate`, `db:seed`, `test`, `build`) usam `tsx`/Next, não esse servidor. `npm audit --omit=dev` retorna 0. Não fazer downgrade cego do Drizzle Kit. [GHSA-67mh-4wv8-2f99](https://github.com/advisories/GHSA-67mh-4wv8-2f99)
+O acesso aos dados usa Prisma Client com o adapter `pg`. O SQL versionado fica em `prisma/migrations`. Checks, índice `lower(email)`, índice parcial de `provider_ref` e `UNIQUE NULLS NOT DISTINCT` das regras de taxa estão no SQL inicial. Ao gerar uma migration nova com `npx prisma migrate dev`, revise o SQL antes de versionar para esses objetos não serem removidos.
 
 ## Documentação relacionada
 

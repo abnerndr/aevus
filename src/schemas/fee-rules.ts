@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-type MarketplaceChannel = (typeof import("@/db/schema").marketplaceChannel.enumValues)[number];
+import type { MarketplaceChannel } from "@/integrations/types";
 
 export const marketplaceChannelSchema = z.enum({
   mercado_livre: "mercado_livre",

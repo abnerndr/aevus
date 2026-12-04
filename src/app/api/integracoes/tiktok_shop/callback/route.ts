@@ -109,19 +109,14 @@ export async function GET(request: NextRequest) {
     });
   }
 
-  const { getDb } = await import("@/db/client");
-  const { stores } = await import("@/db/schema");
-  const { and, eq } = await import("drizzle-orm");
+  const { markStoreConnected } = await import("@/services/stores");
 
-  await getDb()
-    .update(stores)
-    .set({
-      shopName: connected.shopName,
-      externalShopId: connected.externalShopId,
-      status: "connected",
-      updatedAt: new Date(),
-    })
-    .where(and(eq(stores.id, storeId), eq(stores.ownerId, session.user.id)));
+  await markStoreConnected({
+    ownerId: session.user.id,
+    storeId,
+    shopName: connected.shopName,
+    externalShopId: connected.externalShopId,
+  });
 
   await saveMarketplaceCredentials({
     storeId,

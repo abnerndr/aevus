@@ -1,9 +1,7 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { fiscalProfiles, focusIssuers } from "@/db/schema";
+import type { FiscalAddress } from "@/db/types";
 import {
   createFocusNfeClient,
   loadFocusNfeConfig,
@@ -33,7 +31,10 @@ export type EnsureIssuerSuccess = {
   emissionToken: string;
 };
 
-function decryptCertificate(row: typeof fiscalProfiles.$inferSelect) {
+function decryptCertificate(row: {
+  certificateA1Enc: string | null;
+  certificatePasswordEnc: string | null;
+}) {
   if (!row.certificateA1Enc || !row.certificatePasswordEnc) {
     return null;
   }
@@ -68,26 +69,17 @@ export async function ensureFocusIssuer(input: {
 
   if (input.existing) {
     const cnpj = normalizeCnpj(input.existing.cnpj);
-    await getDb()
-      .insert(focusIssuers)
-      .values({
-        ownerId: input.ownerId,
-        focusCompanyId: input.existing.focusCompanyId,
-        cnpj,
-        environment: config.environment,
-        emissionTokenEnc: cipher.encrypt(input.existing.emissionToken),
-        updatedAt: new Date(),
-      })
-      .onConflictDoUpdate({
-        target: focusIssuers.ownerId,
-        set: {
-          focusCompanyId: input.existing.focusCompanyId,
-          cnpj,
-          environment: config.environment,
-          emissionTokenEnc: cipher.encrypt(input.existing.emissionToken),
-          updatedAt: new Date(),
-        },
-      });
+    const data = {
+      focusCompanyId: input.existing.focusCompanyId,
+      cnpj,
+      environment: config.environment,
+      emissionTokenEnc: cipher.encrypt(input.existing.emissionToken),
+    };
+    await getDb().focusIssuer.upsert({
+      where: { ownerId: input.ownerId },
+      create: { ownerId: input.ownerId, ...data },
+      update: data,
+    });
 
     return {
       ok: true,
@@ -101,17 +93,8 @@ export async function ensureFocusIssuer(input: {
     };
   }
 
-  const [existing] = await getDb()
-    .select()
-    .from(focusIssuers)
-    .where(eq(focusIssuers.ownerId, input.ownerId))
-    .limit(1);
-
-  const [profile] = await getDb()
-    .select()
-    .from(fiscalProfiles)
-    .where(eq(fiscalProfiles.ownerId, input.ownerId))
-    .limit(1);
+  const existing = await getDb().focusIssuer.findUnique({ where: { ownerId: input.ownerId } });
+  const profile = await getDb().fiscalProfile.findUnique({ where: { ownerId: input.ownerId } });
 
   if (!profile) {
     return {
@@ -131,6 +114,7 @@ export async function ensureFocusIssuer(input: {
   }
 
   const profileCnpj = normalizeCnpj(profile.cnpj);
+  const address = profile.address as FiscalAddress;
 
   if (
     existing
@@ -154,10 +138,10 @@ export async function ensureFocusIssuer(input: {
             || "Não foi possível atualizar o certificado A1 na Focus. Corrija o certificado e tente de novo.",
         };
       }
-      await getDb()
-        .update(focusIssuers)
-        .set({ updatedAt: new Date() })
-        .where(eq(focusIssuers.ownerId, input.ownerId));
+      await getDb().focusIssuer.update({
+        where: { ownerId: input.ownerId },
+        data: { updatedAt: new Date() },
+      });
     }
 
     const emissionToken = cipher.decrypt(existing.emissionTokenEnc).toString("utf8");
@@ -178,13 +162,13 @@ export async function ensureFocusIssuer(input: {
     cnpj: profileCnpj,
     inscricaoEstadual: profile.ie,
     regimeTributario: profile.crt === 4 ? 4 : 1,
-    logradouro: profile.address.street,
-    numero: profile.address.number,
-    bairro: profile.address.neighborhood,
-    municipio: profile.address.city,
-    uf: profile.address.state,
-    cep: profile.address.postalCode,
-    complemento: profile.address.complement,
+    logradouro: address.street,
+    numero: address.number,
+    bairro: address.neighborhood,
+    municipio: address.city,
+    uf: address.state,
+    cep: address.postalCode,
+    complemento: address.complement,
     arquivoCertificadoBase64: cert.pfxBase64,
     senhaCertificado: cert.password,
     certificadoEspecifico: true,
@@ -204,26 +188,17 @@ export async function ensureFocusIssuer(input: {
       ? created.data.tokenProducao
       : created.data.tokenHomologacao;
 
-  await getDb()
-    .insert(focusIssuers)
-    .values({
-      ownerId: input.ownerId,
-      focusCompanyId: created.data.id,
-      cnpj: profileCnpj,
-      environment: config.environment,
-      emissionTokenEnc: cipher.encrypt(emissionToken),
-      updatedAt: new Date(),
-    })
-    .onConflictDoUpdate({
-      target: focusIssuers.ownerId,
-      set: {
-        focusCompanyId: created.data.id,
-        cnpj: profileCnpj,
-        environment: config.environment,
-        emissionTokenEnc: cipher.encrypt(emissionToken),
-        updatedAt: new Date(),
-      },
-    });
+  const issuerData = {
+    focusCompanyId: created.data.id,
+    cnpj: profileCnpj,
+    environment: config.environment,
+    emissionTokenEnc: cipher.encrypt(emissionToken),
+  };
+  await getDb().focusIssuer.upsert({
+    where: { ownerId: input.ownerId },
+    create: { ownerId: input.ownerId, ...issuerData },
+    update: issuerData,
+  });
 
   return {
     ok: true,
@@ -238,21 +213,13 @@ export async function ensureFocusIssuer(input: {
 }
 
 export async function loadFocusEmissionToken(ownerId: string): Promise<string | null> {
-  const [row] = await getDb()
-    .select()
-    .from(focusIssuers)
-    .where(eq(focusIssuers.ownerId, ownerId))
-    .limit(1);
+  const row = await getDb().focusIssuer.findUnique({ where: { ownerId } });
   if (!row) return null;
   return getCredentialCipher().decrypt(row.emissionTokenEnc).toString("utf8");
 }
 
 export async function getFocusIssuer(ownerId: string): Promise<FocusIssuerRecord | null> {
-  const [row] = await getDb()
-    .select()
-    .from(focusIssuers)
-    .where(eq(focusIssuers.ownerId, ownerId))
-    .limit(1);
+  const row = await getDb().focusIssuer.findUnique({ where: { ownerId } });
   if (!row) return null;
   return {
     ownerId: row.ownerId,

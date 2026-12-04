@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { GET as getSettings, PUT as putSettings } from "../configuracoes/route";
 import { POST as login } from "./login/route";
 import { POST as logout } from "./logout/route";
@@ -47,7 +47,7 @@ async function createAccount(input = account()) {
   const { data: user } = await response.json();
   const cookie = response.headers.get("set-cookie")?.split(";")[0];
   expect(cookie).toMatch(/^aevus_session=[A-Za-z0-9_-]{43}$/);
-  const session = await getDb().$client.query<{ id: string }>(
+  const session = await getPool().query<{ id: string }>(
     "SELECT id FROM sessions WHERE token_hash = $1",
     [tokenHash(cookie!)],
   );
@@ -65,11 +65,11 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
   });
 
   afterEach(async () => {
-    await getDb().$client.query("DELETE FROM users WHERE email LIKE $1", ["%" + accountEmailSuffix]);
+    await getPool().query("DELETE FROM users WHERE email LIKE $1", ["%" + accountEmailSuffix]);
   });
 
   afterAll(async () => {
-    await getDb().$client.end();
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 
@@ -81,7 +81,7 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
       email: " " + input.email.toUpperCase() + " ",
     });
     expect(user).toEqual({ id: expect.any(String), name: input.name, email: input.email });
-    const result = await getDb().$client.query(
+    const result = await getPool().query(
       "SELECT password_hash, token_hash, expires_at FROM users JOIN sessions ON owner_id = users.id WHERE users.id = $1",
       [user.id],
     );
@@ -217,7 +217,7 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
       method: "PUT", body: { minimumMarginBps: 500, defaultTaxRateBps: 650 },
     }))).status).toBe(401);
     const { cookie } = await createAccount();
-    await getDb().$client.query("UPDATE sessions SET expires_at = now() WHERE token_hash = $1", [tokenHash(cookie)]);
+    await getPool().query("UPDATE sessions SET expires_at = now() WHERE token_hash = $1", [tokenHash(cookie)]);
     expect((await getSettings(request("configuracoes", { cookie }))).status).toBe(401);
   });
 
@@ -265,7 +265,7 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
     expect(response.status).toBe(200);
     expect(response.headers.get("set-cookie")).toMatch(/aevus_session=;.*Max-Age=0/i);
     expect((await getSettings(request("configuracoes", { cookie }))).status).toBe(401);
-    const result = await getDb().$client.query("SELECT 1 FROM sessions WHERE token_hash = $1", [tokenHash(cookie)]);
+    const result = await getPool().query("SELECT 1 FROM sessions WHERE token_hash = $1", [tokenHash(cookie)]);
     expect(result.rowCount).toBe(0);
   });
 
@@ -299,7 +299,7 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
     const a = await createAccount();
     const b = await createAccount();
     const body = { minimumMarginBps: 1025, defaultTaxRateBps: 650 };
-    await getDb().$client.query("INSERT INTO user_preferences (owner_id, theme) VALUES ($1, 'dark')", [a.user.id]);
+    await getPool().query("INSERT INTO user_preferences (owner_id, theme) VALUES ($1, 'dark')", [a.user.id]);
 
     const invalidUpdate = await putSettings(request("configuracoes", {
       method: "PUT", cookie: a.cookie, sessionId: a.sessionId, body: { ...body, ownerId: b.user.id },
@@ -318,7 +318,7 @@ describe.skipIf(!databaseUrl)("authentication and preferences in PostgreSQL", ()
     expect(await otherRead.json()).toEqual({
       success: true, data: { minimumMarginBps: 0, defaultTaxRateBps: 0 },
     });
-    const theme = await getDb().$client.query("SELECT theme FROM user_preferences WHERE owner_id = $1", [a.user.id]);
+    const theme = await getPool().query("SELECT theme FROM user_preferences WHERE owner_id = $1", [a.user.id]);
     expect(theme.rows[0].theme).toBe("dark");
   });
 

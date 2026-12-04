@@ -1,21 +1,18 @@
 import "server-only";
 
-import { eq } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { userPreferences } from "@/db/schema";
 import { defaultGeneralPreferences, type GeneralPreferences } from "@/schemas/general-preferences";
 
 const preferencesSelection = {
-  minimumMarginBps: userPreferences.minimumMarginBps,
-  defaultTaxRateBps: userPreferences.defaultTaxRateBps,
-};
+  minimumMarginBps: true,
+  defaultTaxRateBps: true,
+} as const;
 
 export async function getGeneralPreferences(ownerId: string): Promise<GeneralPreferences> {
-  const [preferences] = await getDb().select(preferencesSelection)
-    .from(userPreferences)
-    .where(eq(userPreferences.ownerId, ownerId))
-    .limit(1);
+  const preferences = await getDb().userPreference.findUnique({
+    where: { ownerId },
+    select: preferencesSelection,
+  });
 
   return preferences ?? defaultGeneralPreferences;
 }
@@ -26,13 +23,10 @@ export async function saveGeneralPreferences(ownerId: string, preferences: Gener
     defaultTaxRateBps: preferences.defaultTaxRateBps,
   };
 
-  const [saved] = await getDb().insert(userPreferences)
-    .values({ ownerId, ...values })
-    .onConflictDoUpdate({
-      target: userPreferences.ownerId,
-      set: { ...values, updatedAt: new Date() },
-    })
-    .returning(preferencesSelection);
-
-  return saved;
+  return getDb().userPreference.upsert({
+    where: { ownerId },
+    create: { ownerId, ...values },
+    update: values,
+    select: preferencesSelection,
+  });
 }

@@ -1,9 +1,7 @@
 import "server-only";
 
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { invoices, orderItems, orders, productListings, products, stores } from "@/db/schema";
+import { jsonObject, toInputJson } from "@/db/json";
 import type { MarketplaceChannel, NormalizedOrder } from "@/integrations/types";
 import type { OrderDetail, OrderListItem, OrderListQuery } from "@/schemas/orders";
 import { computeOrderProfit, profitLabel } from "@/services/order-profit";
@@ -43,28 +41,24 @@ export async function upsertNormalizedOrder(input: {
   const { order } = input;
   const providerCreatedAt = order.providerCreatedAt ? new Date(order.providerCreatedAt) : null;
   const providerUpdatedAt = order.providerUpdatedAt ? new Date(order.providerUpdatedAt) : null;
+  const buyerData = toInputJson(buyerDataFromNormalized(order));
+  const metadata = toInputJson(order.metadata);
 
-  return getDb().transaction(async (tx) => {
-    const [existing] = await tx
-      .select({ id: orders.id })
-      .from(orders)
-      .where(
-        and(
-          eq(orders.storeId, input.storeId),
-          eq(orders.externalOrderId, order.externalOrderId),
-        ),
-      )
-      .limit(1);
+  return getDb().$transaction(async (tx) => {
+    const existing = await tx.order.findFirst({
+      where: { storeId: input.storeId, externalOrderId: order.externalOrderId },
+      select: { id: true },
+    });
 
     let orderId: string;
     let created = false;
 
     if (existing) {
       orderId = existing.id;
-      await tx
-        .update(orders)
-        .set({
-          buyerData: buyerDataFromNormalized(order),
+      await tx.order.updateMany({
+        where: { id: orderId, ownerId: input.ownerId },
+        data: {
+          buyerData,
           totalAmountCents: order.totalAmountCents,
           marketplaceFeeCents: order.marketplaceFeeCents ?? null,
           discountCents: order.discountCents ?? null,
@@ -72,18 +66,16 @@ export async function upsertNormalizedOrder(input: {
           status: order.providerStatus,
           providerCreatedAt,
           providerUpdatedAt,
-          metadata: order.metadata,
-          updatedAt: new Date(),
-        })
-        .where(and(eq(orders.id, orderId), eq(orders.ownerId, input.ownerId)));
+          metadata,
+        },
+      });
     } else {
-      const [inserted] = await tx
-        .insert(orders)
-        .values({
+      const inserted = await tx.order.create({
+        data: {
           ownerId: input.ownerId,
           storeId: input.storeId,
           externalOrderId: order.externalOrderId,
-          buyerData: buyerDataFromNormalized(order),
+          buyerData,
           totalAmountCents: order.totalAmountCents,
           marketplaceFeeCents: order.marketplaceFeeCents ?? null,
           discountCents: order.discountCents ?? null,
@@ -91,70 +83,71 @@ export async function upsertNormalizedOrder(input: {
           status: order.providerStatus,
           providerCreatedAt,
           providerUpdatedAt,
-          metadata: order.metadata,
-        })
-        .returning({ id: orders.id });
+          metadata,
+        },
+        select: { id: true },
+      });
       orderId = inserted.id;
       created = true;
     }
 
     for (const line of order.lines) {
-      const [listing] = await tx
-        .select({
-          productId: productListings.productId,
-          costPriceCents: products.costPriceCents,
-        })
-        .from(productListings)
-        .innerJoin(
-          products,
-          and(
-            eq(products.id, productListings.productId),
-            eq(products.ownerId, productListings.ownerId),
-          ),
-        )
-        .where(
-          and(
-            eq(productListings.ownerId, input.ownerId),
-            eq(productListings.storeId, input.storeId),
-            eq(productListings.externalItemId, line.externalItemId),
-          ),
-        )
-        .limit(1);
-
-      const mappedProductId = listing?.productId ?? null;
-      const mappedCost = listing?.costPriceCents ?? null;
-
-      await tx
-        .insert(orderItems)
-        .values({
+      const listing = await tx.productListing.findFirst({
+        where: {
           ownerId: input.ownerId,
-          orderId,
-          productId: mappedProductId,
-          externalLineId: line.externalLineId,
+          storeId: input.storeId,
           externalItemId: line.externalItemId,
-          externalVariationId: line.externalVariationId ?? null,
-          title: line.title ?? null,
-          quantity: line.quantity,
-          unitPriceCents: line.unitPriceCents,
-          unitCostCents: mappedCost,
+        },
+        select: { productId: true },
+      });
+      const product = listing
+        ? await tx.product.findFirst({
+          where: { id: listing.productId, ownerId: input.ownerId },
+          select: { costPriceCents: true },
         })
-        .onConflictDoUpdate({
-          target: [orderItems.orderId, orderItems.externalLineId],
-          set: {
-            externalItemId: line.externalItemId,
-            externalVariationId: line.externalVariationId ?? null,
-            title: line.title ?? null,
-            quantity: line.quantity,
-            unitPriceCents: line.unitPriceCents,
-            // Keep historical mapping/cost once set; fill only when still null.
-            productId: mappedProductId == null
-              ? sql`${orderItems.productId}`
-              : sql`COALESCE(${orderItems.productId}, ${mappedProductId})`,
-            unitCostCents: mappedCost == null
-              ? sql`${orderItems.unitCostCents}`
-              : sql`COALESCE(${orderItems.unitCostCents}, ${mappedCost})`,
-          },
-        });
+        : null;
+      const mappedProductId = listing?.productId ?? null;
+      const mappedCost = product?.costPriceCents ?? null;
+
+      await tx.$executeRaw`
+        INSERT INTO order_items (
+          owner_id,
+          order_id,
+          product_id,
+          external_line_id,
+          external_item_id,
+          external_variation_id,
+          title,
+          quantity,
+          unit_price_cents,
+          unit_cost_cents
+        ) VALUES (
+          CAST(${input.ownerId} AS uuid),
+          CAST(${orderId} AS uuid),
+          CAST(${mappedProductId} AS uuid),
+          ${line.externalLineId},
+          ${line.externalItemId},
+          ${line.externalVariationId ?? null},
+          ${line.title ?? null},
+          ${line.quantity},
+          ${line.unitPriceCents},
+          ${mappedCost}
+        )
+        ON CONFLICT (order_id, external_line_id) DO UPDATE SET
+          external_item_id = EXCLUDED.external_item_id,
+          external_variation_id = EXCLUDED.external_variation_id,
+          title = EXCLUDED.title,
+          quantity = EXCLUDED.quantity,
+          unit_price_cents = EXCLUDED.unit_price_cents,
+          product_id = CASE
+            WHEN EXCLUDED.product_id IS NULL THEN order_items.product_id
+            ELSE COALESCE(order_items.product_id, EXCLUDED.product_id)
+          END,
+          unit_cost_cents = CASE
+            WHEN EXCLUDED.unit_cost_cents IS NULL THEN order_items.unit_cost_cents
+            ELSE COALESCE(order_items.unit_cost_cents, EXCLUDED.unit_cost_cents)
+          END
+      `;
     }
 
     return { orderId, created, externalOrderId: order.externalOrderId };
@@ -165,98 +158,69 @@ export async function listOrders(
   ownerId: string,
   filters: OrderListQuery = {},
 ): Promise<OrderListItem[]> {
-  const conditions = [eq(orders.ownerId, ownerId)];
-  if (filters.channel) conditions.push(eq(stores.channel, filters.channel));
-  if (filters.status) conditions.push(eq(orders.status, filters.status));
+  const db = getDb();
+  const stores = await db.store.findMany({
+    where: { ownerId, ...(filters.channel ? { channel: filters.channel } : {}) },
+  });
+  if (stores.length === 0) return [];
+  const storeById = new Map(stores.map((store) => [store.id, store]));
 
-  const rows = await getDb()
-    .select({
-      id: orders.id,
-      externalOrderId: orders.externalOrderId,
-      channel: stores.channel,
-      shopName: stores.shopName,
-      storeId: orders.storeId,
-      status: orders.status,
-      totalAmountCents: orders.totalAmountCents,
-      marketplaceFeeCents: orders.marketplaceFeeCents,
-      discountCents: orders.discountCents,
-      freightCents: orders.freightCents,
-      stockAppliedAt: orders.stockAppliedAt,
-      providerCreatedAt: orders.providerCreatedAt,
-      providerUpdatedAt: orders.providerUpdatedAt,
-      createdAt: orders.createdAt,
-      itemCount: sql<number>`(
-        SELECT count(*)::int FROM order_items
-        WHERE order_items.order_id = ${orders.id}
-      )`,
-    })
-    .from(orders)
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .where(and(...conditions))
-    .orderBy(
-      desc(sql`COALESCE(${orders.providerCreatedAt}, ${orders.createdAt})`),
-      desc(orders.id),
-    );
+  const rows = await db.order.findMany({
+    where: {
+      ownerId,
+      storeId: { in: [...storeById.keys()] },
+      ...(filters.status ? { status: filters.status } : {}),
+    },
+    include: { _count: { select: { items: true } } },
+  });
 
-  return rows.map((row) => ({
-    id: row.id,
-    externalOrderId: row.externalOrderId,
-    channel: row.channel,
-    channelLabel: channelLabels[row.channel],
-    shopName: row.shopName,
-    storeId: row.storeId,
-    status: row.status,
-    totalAmountCents: row.totalAmountCents,
-    marketplaceFeeCents: row.marketplaceFeeCents,
-    discountCents: row.discountCents,
-    freightCents: row.freightCents,
-    stockAppliedAt: row.stockAppliedAt?.toISOString() ?? null,
-    providerCreatedAt: row.providerCreatedAt?.toISOString() ?? null,
-    providerUpdatedAt: row.providerUpdatedAt?.toISOString() ?? null,
-    createdAt: row.createdAt.toISOString(),
-    confirmable: isConfirmableSaleStatus(row.channel, row.status) && !row.stockAppliedAt,
-    itemCount: Number(row.itemCount),
-  }));
+  rows.sort((left, right) => {
+    const byDate = (right.providerCreatedAt ?? right.createdAt).getTime()
+      - (left.providerCreatedAt ?? left.createdAt).getTime();
+    if (byDate !== 0) return byDate;
+    return left.id < right.id ? 1 : left.id > right.id ? -1 : 0;
+  });
+
+  return rows.flatMap((row) => {
+    const store = storeById.get(row.storeId);
+    if (!store) return [];
+    return [{
+      id: row.id,
+      externalOrderId: row.externalOrderId,
+      channel: store.channel,
+      channelLabel: channelLabels[store.channel],
+      shopName: store.shopName,
+      storeId: row.storeId,
+      status: row.status,
+      totalAmountCents: row.totalAmountCents,
+      marketplaceFeeCents: row.marketplaceFeeCents,
+      discountCents: row.discountCents,
+      freightCents: row.freightCents,
+      stockAppliedAt: row.stockAppliedAt?.toISOString() ?? null,
+      providerCreatedAt: row.providerCreatedAt?.toISOString() ?? null,
+      providerUpdatedAt: row.providerUpdatedAt?.toISOString() ?? null,
+      createdAt: row.createdAt.toISOString(),
+      confirmable: isConfirmableSaleStatus(store.channel, row.status) && !row.stockAppliedAt,
+      itemCount: row._count.items,
+    }];
+  });
 }
 
 export async function getOrderDetail(
   ownerId: string,
   orderId: string,
 ): Promise<OrderDetail | null> {
-  const [row] = await getDb()
-    .select({
-      id: orders.id,
-      externalOrderId: orders.externalOrderId,
-      channel: stores.channel,
-      shopName: stores.shopName,
-      storeId: orders.storeId,
-      status: orders.status,
-      totalAmountCents: orders.totalAmountCents,
-      marketplaceFeeCents: orders.marketplaceFeeCents,
-      discountCents: orders.discountCents,
-      freightCents: orders.freightCents,
-      stockAppliedAt: orders.stockAppliedAt,
-      providerCreatedAt: orders.providerCreatedAt,
-      providerUpdatedAt: orders.providerUpdatedAt,
-      createdAt: orders.createdAt,
-      buyerData: orders.buyerData,
-      metadata: orders.metadata,
-      invoiceId: orders.invoiceId,
-    })
-    .from(orders)
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .where(and(eq(orders.id, orderId), eq(orders.ownerId, ownerId)))
-    .limit(1);
-
+  const db = getDb();
+  const row = await db.order.findFirst({ where: { id: orderId, ownerId } });
   if (!row) return null;
+  const store = await db.store.findFirst({ where: { id: row.storeId, ownerId } });
+  if (!store) return null;
 
   let invoice: OrderDetail["invoice"] = null;
   if (row.invoiceId) {
-    const [invoiceRow] = await getDb()
-      .select()
-      .from(invoices)
-      .where(and(eq(invoices.id, row.invoiceId), eq(invoices.ownerId, ownerId)))
-      .limit(1);
+    const invoiceRow = await db.invoice.findFirst({
+      where: { id: row.invoiceId, ownerId },
+    });
     if (invoiceRow) {
       const statusLabel =
         invoiceRow.status === "authorized"
@@ -282,26 +246,19 @@ export async function getOrderDetail(
     }
   }
 
-  const items = await getDb()
-    .select({
-      id: orderItems.id,
-      productId: orderItems.productId,
-      externalLineId: orderItems.externalLineId,
-      externalItemId: orderItems.externalItemId,
-      externalVariationId: orderItems.externalVariationId,
-      title: orderItems.title,
-      quantity: orderItems.quantity,
-      unitPriceCents: orderItems.unitPriceCents,
-      unitCostCents: orderItems.unitCostCents,
-      productSku: products.sku,
-      productTitle: products.title,
-    })
-    .from(orderItems)
-    .leftJoin(
-      products,
-      and(eq(products.id, orderItems.productId), eq(products.ownerId, orderItems.ownerId)),
-    )
-    .where(and(eq(orderItems.orderId, orderId), eq(orderItems.ownerId, ownerId)));
+  const itemRows = await db.orderItem.findMany({ where: { orderId, ownerId } });
+  const productIds = [...new Set(itemRows.flatMap((item) => item.productId ? [item.productId] : []))];
+  const productRows = productIds.length === 0
+    ? []
+    : await db.product.findMany({
+      where: { ownerId, id: { in: productIds } },
+      select: { id: true, sku: true, title: true },
+    });
+  const productById = new Map(productRows.map((product) => [product.id, product]));
+  const items = itemRows.map((item) => {
+    const product = item.productId ? productById.get(item.productId) : undefined;
+    return { ...item, productSku: product?.sku ?? null, productTitle: product?.title ?? null };
+  });
 
   let totalCostCents: number | null = 0;
   for (const item of items) {
@@ -318,39 +275,38 @@ export async function getOrderDetail(
     totalCostCents,
   });
 
-  const productIds = [...new Set(items.map((item) => item.productId).filter(Boolean))] as string[];
   const stockSyncErrors = productIds.length === 0
     ? []
-    : await getDb()
-      .select({
-        listingId: productListings.id,
-        productId: productListings.productId,
-        storeId: productListings.storeId,
-        channel: stores.channel,
-        error: productListings.stockSyncError,
-        status: productListings.stockSyncStatus,
-      })
-      .from(productListings)
-      .innerJoin(
-        stores,
-        and(eq(stores.id, productListings.storeId), eq(stores.ownerId, productListings.ownerId)),
-      )
-      .where(
-        and(
-          eq(productListings.ownerId, ownerId),
-          inArray(productListings.productId, productIds),
-          inArray(productListings.stockSyncStatus, ["pending", "error"]),
-        ),
-      );
+    : await db.productListing.findMany({
+      where: {
+        ownerId,
+        productId: { in: productIds },
+        stockSyncStatus: { in: ["pending", "error"] },
+      },
+      select: {
+        id: true,
+        productId: true,
+        storeId: true,
+        stockSyncError: true,
+        stockSyncStatus: true,
+      },
+    });
+  const syncStores = stockSyncErrors.length === 0
+    ? []
+    : await db.store.findMany({
+      where: { ownerId, id: { in: [...new Set(stockSyncErrors.map((entry) => entry.storeId))] } },
+      select: { id: true, channel: true },
+    });
+  const syncStoreById = new Map(syncStores.map((entry) => [entry.id, entry.channel]));
 
-  const buyerData = row.buyerData ?? {};
+  const buyerData = jsonObject(row.buyerData);
 
   return {
     id: row.id,
     externalOrderId: row.externalOrderId,
-    channel: row.channel,
-    channelLabel: channelLabels[row.channel],
-    shopName: row.shopName,
+    channel: store.channel,
+    channelLabel: channelLabels[store.channel],
+    shopName: store.shopName,
     storeId: row.storeId,
     status: row.status,
     totalAmountCents: row.totalAmountCents,
@@ -361,11 +317,11 @@ export async function getOrderDetail(
     providerCreatedAt: row.providerCreatedAt?.toISOString() ?? null,
     providerUpdatedAt: row.providerUpdatedAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
-    confirmable: isConfirmableSaleStatus(row.channel, row.status) && !row.stockAppliedAt,
+    confirmable: isConfirmableSaleStatus(store.channel, row.status) && !row.stockAppliedAt,
     itemCount: items.length,
     buyer: (buyerData.buyer as Record<string, unknown> | undefined) ?? null,
     recipient: (buyerData.recipient as Record<string, unknown> | undefined) ?? null,
-    metadata: row.metadata ?? {},
+    metadata: jsonObject(row.metadata),
     items: items.map((item) => ({
       id: item.id,
       productId: item.productId,
@@ -388,13 +344,17 @@ export async function getOrderDetail(
         reason: profitResult.reason,
       },
     invoice,
-    stockSyncErrors: stockSyncErrors.map((entry) => ({
-      listingId: entry.listingId,
-      productId: entry.productId,
-      storeId: entry.storeId,
-      channel: entry.channel,
-      error: entry.error,
-      status: entry.status,
-    })),
+    stockSyncErrors: stockSyncErrors.flatMap((entry) => {
+      const channel = syncStoreById.get(entry.storeId);
+      if (!channel) return [];
+      return [{
+        listingId: entry.id,
+        productId: entry.productId,
+        storeId: entry.storeId,
+        channel,
+        error: entry.stockSyncError,
+        status: entry.stockSyncStatus,
+      }];
+    }),
   };
 }

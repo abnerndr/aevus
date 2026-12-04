@@ -11,25 +11,15 @@ vi.mock("@/lib/credential-crypto", () => ({
   getCredentialCipher: () => ({ encrypt, decrypt }),
 }));
 
-const insertReturning = vi.fn();
-const selectLimit = vi.fn();
+const upsert = vi.fn();
+const findUnique = vi.fn();
 
 vi.mock("@/db/client", () => ({
   getDb: () => ({
-    insert: () => ({
-      values: () => ({
-        onConflictDoUpdate: () => ({
-          returning: insertReturning,
-        }),
-      }),
-    }),
-    select: () => ({
-      from: () => ({
-        where: () => ({
-          limit: selectLimit,
-        }),
-      }),
-    }),
+    fiscalProfile: {
+      upsert,
+      findUnique,
+    },
   }),
 }));
 
@@ -59,8 +49,8 @@ const profile = {
 
 describe("saveFiscalProfile certificate CNPJ gate", () => {
   beforeEach(() => {
-    insertReturning.mockReset();
-    selectLimit.mockReset();
+    upsert.mockReset();
+    findUnique.mockReset();
     encrypt.mockClear();
     decrypt.mockReset();
   });
@@ -79,33 +69,31 @@ describe("saveFiscalProfile certificate CNPJ gate", () => {
       message: expect.stringMatching(/CNPJ.*não confere|mesmo CNPJ/i),
     });
 
-    expect(insertReturning).not.toHaveBeenCalled();
+    expect(upsert).not.toHaveBeenCalled();
     expect(encrypt).not.toHaveBeenCalled();
   });
 });
 
 describe("getFiscalProfile certificate inspection", () => {
   beforeEach(() => {
-    selectLimit.mockReset();
+    findUnique.mockReset();
     decrypt.mockReset();
   });
 
   it("marks structuralValidation as inspection_failed when decrypt/revalidate throws", async () => {
-    selectLimit.mockResolvedValue([
-      {
-        ownerId: "owner-1",
-        taxRegime: "MEI",
-        cnpj: "11222333000181",
-        razaoSocial: "Loja",
-        ie: null,
-        crt: 4,
-        defaultCfop: "5102",
-        defaultCsosn: "102",
-        address: profile.address,
-        certificateA1Enc: "v1.a.b.c",
-        certificatePasswordEnc: "v1.d.e.f",
-      },
-    ]);
+    findUnique.mockResolvedValue({
+      ownerId: "owner-1",
+      taxRegime: "MEI",
+      cnpj: "11222333000181",
+      razaoSocial: "Loja",
+      ie: null,
+      crt: 4,
+      defaultCfop: "5102",
+      defaultCsosn: "102",
+      address: profile.address,
+      certificateA1Enc: "v1.a.b.c",
+      certificatePasswordEnc: "v1.d.e.f",
+    });
     decrypt.mockImplementation(() => {
       throw new Error("ciphertext inválido");
     });

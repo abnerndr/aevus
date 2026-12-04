@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { normalizeShopeeOrder } from "@/integrations/shopee/normalize-order";
 import { saveMarketplaceCredentials } from "@/services/marketplace-credentials";
 import { ensureFreshMarketplaceCredentials } from "@/services/marketplace-token";
@@ -18,12 +18,12 @@ const emailSuffix = `@shopee-${testId}.example.test`;
 async function seedUser() {
   const ownerId = randomUUID();
   const sessionId = randomUUID();
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO users (id, name, email, password_hash)
      VALUES ($1, 'Vendedor Shopee', $2, 'hash')`,
     [ownerId, `${ownerId}${emailSuffix}`],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO sessions (id, owner_id, token_hash, expires_at)
      VALUES ($1, $2, $3, now() + interval '1 day')`,
     [sessionId, ownerId, randomBytes(16).toString("hex")],
@@ -41,35 +41,35 @@ describe.skipIf(!databaseUrl)("Shopee DB-backed flows", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM order_items WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM orders WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sync_logs WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM oauth_states WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM marketplace_credentials WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM stores WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sessions WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
+    await getPool().query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
   });
 
   afterAll(() => {
@@ -118,7 +118,7 @@ describe.skipIf(!databaseUrl)("Shopee DB-backed flows", () => {
   it("refreshes rotating tokens under row lock with shopId extras", async () => {
     const { ownerId } = await seedUser();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'shopee', 'Loja', '67890', 'connected')`,
       [storeId, ownerId],
@@ -183,7 +183,7 @@ describe.skipIf(!databaseUrl)("Shopee DB-backed flows", () => {
     const owner = await seedUser();
     const other = await seedUser();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'shopee', 'Loja', '67890', 'connected')`,
       [storeId, owner.ownerId],
@@ -230,7 +230,7 @@ describe.skipIf(!databaseUrl)("Shopee DB-backed flows", () => {
     expect(second.created).toBe(false);
     expect(second.orderId).toBe(first.orderId);
 
-    const rows = await getDb().$client.query(
+    const rows = await getPool().query(
       `SELECT status, discount_cents, freight_cents, metadata, owner_id
        FROM orders WHERE id = $1`,
       [first.orderId],
@@ -244,7 +244,7 @@ describe.skipIf(!databaseUrl)("Shopee DB-backed flows", () => {
       invoiceData: { status: "INVOICE_PENDING" },
     });
 
-    const foreign = await getDb().$client.query(
+    const foreign = await getPool().query(
       `SELECT id FROM orders WHERE owner_id = $1`,
       [other.ownerId],
     );

@@ -1,12 +1,10 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
-import { eq } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
 import { POST as register } from "@/app/api/auth/cadastro/route";
 import { GET as getSettings } from "@/app/api/configuracoes/route";
-import { getDb } from "@/db/client";
-import { fiscalProfiles, invoices, orderItems, products, stores } from "@/db/schema";
+import { getDb, getPool } from "@/db/client";
 import type { FocusHttpRequest, FocusHttpResponse } from "@/integrations/focus-nfe";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import { createCredentialCipher } from "@/lib/credential-crypto";
@@ -216,22 +214,22 @@ function mockFocusTransport(state: {
 }
 
 async function seedOrder(ownerId: string) {
-  const [store] = await getDb()
-    .insert(stores)
-    .values({
+  const db = getDb();
+  const store = await db.store.create({
+    data: {
       ownerId,
       channel: "shopee",
       shopName: "Loja Shopee",
       externalShopId: `shop-${randomUUID()}`,
       status: "connected",
-    })
-    .returning();
+    },
+  });
 
   const pfxBytes = buildPkcs12Fixture({ cnpj: "11222333000181", password: "cert-pass" });
   const cipher = createCredentialCipher(encryptionKey);
-  await getDb()
-    .insert(fiscalProfiles)
-    .values({
+  await db.fiscalProfile.upsert({
+    where: { ownerId },
+    create: {
       ownerId,
       cnpj: "11222333000181",
       razaoSocial: "Comércio MEI",
@@ -251,12 +249,12 @@ async function seedOrder(ownerId: string) {
       },
       certificateA1Enc: cipher.encrypt(pfxBytes),
       certificatePasswordEnc: cipher.encrypt("cert-pass"),
-    })
-    .onConflictDoNothing();
+    },
+    update: {},
+  });
 
-  const [product] = await getDb()
-    .insert(products)
-    .values({
+  const product = await db.product.create({
+    data: {
       ownerId,
       sku: `SKU-${randomUUID().slice(0, 8)}`,
       title: "Caneca",
@@ -265,8 +263,8 @@ async function seedOrder(ownerId: string) {
       stock: 10,
       ncm: "69111010",
       origin: "0",
-    })
-    .returning();
+    },
+  });
 
   const upserted = await upsertNormalizedOrder({
     ownerId,
@@ -301,10 +299,10 @@ async function seedOrder(ownerId: string) {
     },
   });
 
-  await getDb()
-    .update(orderItems)
-    .set({ productId: product.id })
-    .where(eq(orderItems.orderId, upserted.orderId));
+  await getDb().orderItem.updateMany({
+    where: { orderId: upserted.orderId },
+    data: { productId: product.id },
+  });
 
   return { store, product, orderId: upserted.orderId };
 }
@@ -320,16 +318,16 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `UPDATE order_items SET product_id = NULL
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       [`%${emailSuffix}`],
     );
-    await getDb().$client.query("DELETE FROM users WHERE email LIKE $1", [`%${emailSuffix}`]);
+    await getPool().query("DELETE FROM users WHERE email LIKE $1", [`%${emailSuffix}`]);
   });
 
   afterAll(async () => {
-    await getDb().$client.end();
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 
@@ -395,10 +393,10 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     if (denied.ok) return;
     expect(denied.status).toBe(401);
 
-    await getDb()
-      .update(invoices)
-      .set({ status: "pending", updatedAt: new Date() })
-      .where(eq(invoices.id, emitted.invoice.id));
+    await getDb().invoice.update({
+      where: { id: emitted.invoice.id },
+      data: { status: "pending" },
+    });
 
     const applied = await applyFocusWebhook({
       ref: emitted.invoice.providerRef!,
@@ -408,10 +406,7 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     });
     expect(applied.ok).toBe(true);
 
-    const [row] = await getDb()
-      .select()
-      .from(invoices)
-      .where(eq(invoices.id, emitted.invoice.id));
+    const row = await getDb().invoice.findUniqueOrThrow({ where: { id: emitted.invoice.id } });
     expect(row.status).toBe("authorized");
     expect(row.cancellationAllowed).toBe(true);
   });
@@ -442,14 +437,14 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     expect(delivery.code).toBe("ENTREGA_BLOQUEADA_HOMOLOG");
 
     const due = new Date(Date.now() + 5 * 60 * 1000);
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.update({
+      where: { id: emitted.invoice.id },
+      data: {
         deliveryStatus: "scheduled",
         deliveryDueAt: due,
         deliveryError: null,
-      })
-      .where(eq(invoices.id, emitted.invoice.id));
+      },
+    });
 
     const early = await processDueInvoiceDeliveries({
       now: new Date(),
@@ -489,10 +484,7 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     expect(first.invoice?.providerRef).toBeTruthy();
     const ref = first.invoice!.providerRef!;
 
-    const [row] = await getDb()
-      .select()
-      .from(invoices)
-      .where(eq(invoices.id, first.invoice!.id));
+    const row = await getDb().invoice.findUniqueOrThrow({ where: { id: first.invoice!.id } });
     expect(row.status).toBe("pending");
     expect(row.providerRef).toBe(ref);
 
@@ -570,14 +562,14 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     if (!emitted.ok) return;
 
     const due = new Date(Date.now() - 1000);
-    await getDb()
-      .update(invoices)
-      .set({
+    await getDb().invoice.update({
+      where: { id: emitted.invoice.id },
+      data: {
         deliveryStatus: "scheduled",
         deliveryDueAt: due,
         deliveryError: null,
-      })
-      .where(eq(invoices.id, emitted.invoice.id));
+      },
+    });
 
     const [a, b] = await Promise.all([
       processDueInvoiceDeliveries({ now: new Date(), transport }),
@@ -616,10 +608,10 @@ describe.skipIf(!databaseUrl)("NF-e emission in PostgreSQL", () => {
     if (!second.ok) return;
     expect(state.certUpdates).toBe(0);
 
-    await getDb()
-      .update(fiscalProfiles)
-      .set({ updatedAt: new Date(Date.now() + 60_000) })
-      .where(eq(fiscalProfiles.ownerId, auth.ownerId));
+    await getDb().fiscalProfile.update({
+      where: { ownerId: auth.ownerId },
+      data: { updatedAt: new Date(Date.now() + 60_000) },
+    });
 
     const thirdOrder = await seedOrder(auth.ownerId);
     const third = await emitInvoiceForOrder({

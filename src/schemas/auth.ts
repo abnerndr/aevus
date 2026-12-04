@@ -25,5 +25,24 @@ export const registrationSchema = z.strictObject({
   password: password.min(8, "Use pelo menos 8 caracteres na senha."),
 });
 
+export const userRoleSchema = z.enum({
+  seller: "seller",
+  admin: "admin",
+}, "Selecione o papel do usuário.");
+
+export const adminCreateUserSchema = registrationSchema.extend({
+  role: userRoleSchema,
+});
+
 export type LoginInput = z.infer<typeof loginSchema>;
 export type RegistrationInput = z.infer<typeof registrationSchema>;
+export type AdminCreateUserInput = z.infer<typeof adminCreateUserSchema>;
+export type UserRole = z.infer<typeof userRoleSchema>;
+
+export type ManagedUser = {
+  id: string;
+  name: string;
+  email: string;
+  role: UserRole;
+  createdAt: string;
+};

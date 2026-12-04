@@ -1,9 +1,6 @@
 import "server-only";
 
-import { and, eq, inArray, sql } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import { invoices, orderItems, orders, products, stores } from "@/db/schema";
 import type { MarketplaceChannel } from "@/integrations/types";
 import {
   aggregateDashboard,
@@ -28,76 +25,77 @@ export async function getDashboardSummary(
   now: Date = new Date(),
 ): Promise<DashboardSummary> {
   const bounds = periodBounds(periodDays, now);
+  const db = getDb();
 
-  const orderRows = await getDb()
-    .select({
-      id: orders.id,
-      channel: stores.channel,
-      status: orders.status,
-      totalAmountCents: orders.totalAmountCents,
-      marketplaceFeeCents: orders.marketplaceFeeCents,
-      providerCreatedAt: orders.providerCreatedAt,
-      invoiceStatus: invoices.status,
-      deliveryStatus: invoices.deliveryStatus,
-    })
-    .from(orders)
-    .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-    .leftJoin(
-      invoices,
-      and(
-        eq(invoices.id, orders.invoiceId),
-        eq(invoices.orderId, orders.id),
-        eq(invoices.ownerId, orders.ownerId),
-      ),
-    )
-    .where(eq(orders.ownerId, ownerId));
+  const [orderRows, storeRows, invoiceRows, catalogProducts] = await Promise.all([
+    db.order.findMany({
+      where: { ownerId },
+      select: {
+        id: true,
+        storeId: true,
+        status: true,
+        totalAmountCents: true,
+        marketplaceFeeCents: true,
+        providerCreatedAt: true,
+        invoiceId: true,
+      },
+    }),
+    db.store.findMany({
+      where: { ownerId },
+      select: { id: true, channel: true },
+    }),
+    db.invoice.findMany({
+      where: { ownerId },
+      select: { id: true, status: true, deliveryStatus: true },
+    }),
+    db.product.findMany({
+      where: { ownerId },
+      select: { id: true, sku: true, title: true, stock: true },
+    }),
+  ]);
 
+  const storeById = new Map(storeRows.map((store) => [store.id, store]));
+  const invoiceById = new Map(invoiceRows.map((invoice) => [invoice.id, invoice]));
   const orderIds = orderRows.map((row) => row.id);
   const costByOrder = new Map<string, number | null>();
 
   if (orderIds.length > 0) {
-    // Aggregate per order in SQL so item/invoice joins cannot inflate totals.
-    const costRows = await getDb()
-      .select({
-        orderId: orderItems.orderId,
-        totalCostCents: sql<number | null>`
-          CASE
-            WHEN bool_or(${orderItems.unitCostCents} IS NULL) THEN NULL
-            ELSE sum(${orderItems.unitCostCents} * ${orderItems.quantity})::int
-          END
-        `,
-      })
-      .from(orderItems)
-      .where(and(eq(orderItems.ownerId, ownerId), inArray(orderItems.orderId, orderIds)))
-      .groupBy(orderItems.orderId);
-
-    for (const row of costRows) {
-      costByOrder.set(row.orderId, row.totalCostCents);
+    const items = await db.orderItem.findMany({
+      where: { ownerId, orderId: { in: orderIds } },
+      select: { orderId: true, unitCostCents: true, quantity: true },
+    });
+    const grouped = new Map<string, Array<{ unitCostCents: number | null; quantity: number }>>();
+    for (const item of items) {
+      const lines = grouped.get(item.orderId) ?? [];
+      lines.push(item);
+      grouped.set(item.orderId, lines);
+    }
+    for (const [orderId, lines] of grouped) {
+      costByOrder.set(
+        orderId,
+        lines.some((line) => line.unitCostCents == null)
+          ? null
+          : lines.reduce((sum, line) => sum + line.unitCostCents! * line.quantity, 0),
+      );
     }
   }
 
-  const dashboardOrders: DashboardOrderRow[] = orderRows.map((row) => ({
-    id: row.id,
-    channel: row.channel as MarketplaceChannel,
-    status: row.status,
-    totalAmountCents: row.totalAmountCents,
-    marketplaceFeeCents: row.marketplaceFeeCents,
-    // Match getOrderDetail: no lines → cost 0; any null unit cost → unknown.
-    totalCostCents: costByOrder.has(row.id) ? costByOrder.get(row.id)! : 0,
-    providerCreatedAt: row.providerCreatedAt,
-    invoiceStatus: (row.invoiceStatus as DashboardInvoiceStatus | null) ?? null,
-    deliveryStatus: row.deliveryStatus ?? null,
-  }));
-
-  const catalogProducts = await getDb()
-    .select({
-      id: products.id,
-      sku: products.sku,
-      title: products.title,
-      stock: products.stock,
-    })
-    .from(products)
-    .where(eq(products.ownerId, ownerId));
+  const dashboardOrders: DashboardOrderRow[] = orderRows.flatMap((row) => {
+    const store = storeById.get(row.storeId);
+    if (!store) return [];
+    const invoice = row.invoiceId ? invoiceById.get(row.invoiceId) : undefined;
+    return [{
+      id: row.id,
+      channel: store.channel as MarketplaceChannel,
+      status: row.status,
+      totalAmountCents: row.totalAmountCents,
+      marketplaceFeeCents: row.marketplaceFeeCents,
+      totalCostCents: costByOrder.has(row.id) ? costByOrder.get(row.id)! : 0,
+      providerCreatedAt: row.providerCreatedAt,
+      invoiceStatus: (invoice?.status as DashboardInvoiceStatus | undefined) ?? null,
+      deliveryStatus: invoice?.deliveryStatus ?? null,
+    }];
+  });
 
   return aggregateDashboard({
     orders: dashboardOrders,

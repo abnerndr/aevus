@@ -17,9 +17,9 @@ cp .env.example .env
 docker compose up --build --wait
 ```
 
-Abra http://localhost:3000 e selecione **Criar conta**. O app inicia em modo de desenvolvimento depois que o PostgreSQL 16 fica saudável e as migrations terminam. Após editar o código, reconstrua a imagem com o mesmo comando ou execute o Next.js no host para acompanhar as mudanças.
+Abra http://localhost:3000/login. O seed cria o administrador `admin@aevus.local` com a senha `altere-esta-senha`, a menos que `ADMIN_EMAIL` e `ADMIN_PASSWORD` digam outra coisa. O app inicia em modo de desenvolvimento depois que o PostgreSQL 16 fica saudável e as migrations terminam. Após editar o código, reconstrua a imagem com o mesmo comando ou execute o Next.js no host para acompanhar as mudanças.
 
-`docker compose ps -a` mostra `app` e `postgres` saudáveis, `migrate` encerrado com código zero e `invoice-delivery-worker` em execução (quando `INVOICE_DELIVERY_WORKER_SECRET` estiver definido; sem o segredo o worker falha ao autenticar e a rota interna responde 503). A rota `/api/health` também verifica a conexão com o banco. Para carregar os exemplos de taxas, execute `docker compose run --rm migrate npm run db:seed`. `docker compose down` encerra a pilha e mantém o volume do banco.
+`docker compose ps -a` mostra `app` e `postgres` saudáveis, `migrate` encerrado com código zero e `invoice-delivery-worker` em execução (quando `INVOICE_DELIVERY_WORKER_SECRET` estiver definido; sem o segredo o worker falha ao autenticar e a rota interna responde 503). A rota `/api/health` também verifica a conexão com o banco. O migrate aplica o Prisma e o seed: cria o administrador de `ADMIN_EMAIL` e os exemplos de taxas. Entre com esse e-mail em http://localhost:3000/login. `docker compose down` encerra a pilha e mantém o volume do banco.
 
 As portas do host ficam em loopback. Em caso de conflito (outra instância na 5432/3000), ajuste `APP_PORT` ou `POSTGRES_PORT` em `.env`. Ajuste também `APP_URL` para a origem usada e a porta em `DATABASE_URL` se o Next.js rodar no host.
 
@@ -53,8 +53,8 @@ Consulte o [guia do banco de dados](docs/banco-de-dados.md) para migrations e se
 | `src/lib/` | Auth, criptografia, redaction de logs e utilitários. |
 | `src/integrations/` | `MarketplaceAdapter`, adapters ML/Shopee/TikTok e Focus NFe. |
 | `src/workers/` | Worker de entrega de NF-e aos marketplaces. |
-| `src/db/` | Conexão PostgreSQL, schema Drizzle e comandos de banco. |
-| `drizzle/` | Migrations SQL versionadas, snapshots e histórico do Drizzle Kit. |
+| `src/db/` | Cliente Prisma, seed e comando de migrate. |
+| `prisma/` | Schema Prisma e migrations SQL. |
 | `docs/` | Guias de desenvolvimento e especificação do produto. |
 
 Detalhes: [docs/arquitetura.md](docs/arquitetura.md).

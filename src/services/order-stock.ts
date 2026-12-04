@@ -1,15 +1,7 @@
 import "server-only";
 
-import { and, eq, inArray, ne, sql } from "drizzle-orm";
-
 import { getDb } from "@/db/client";
-import {
-  orderItems,
-  orders,
-  productListings,
-  products,
-  stores,
-} from "@/db/schema";
+import { jsonObject } from "@/db/json";
 import { getMarketplaceAdapter } from "@/integrations/registry";
 import type { MarketplaceChannel } from "@/integrations/types";
 import { ensureFreshMarketplaceCredentials } from "@/services/marketplace-token";
@@ -75,20 +67,27 @@ export async function claimOrderStock(input: {
     pending: PendingSync[];
   };
   try {
-    claimed = await getDb().transaction(async (tx) => {
-    const [order] = await tx
-      .select({
-        id: orders.id,
-        status: orders.status,
-        stockAppliedAt: orders.stockAppliedAt,
-        storeId: orders.storeId,
-        channel: stores.channel,
-      })
-      .from(orders)
-      .innerJoin(stores, and(eq(stores.id, orders.storeId), eq(stores.ownerId, orders.ownerId)))
-      .where(and(eq(orders.id, input.orderId), eq(orders.ownerId, input.ownerId)))
-      .for("update")
-      .limit(1);
+    claimed = await getDb().$transaction(async (tx) => {
+    const [order] = await tx.$queryRaw<Array<{
+      id: string;
+      status: string;
+      stockAppliedAt: Date | null;
+      storeId: string;
+      channel: MarketplaceChannel;
+    }>>`
+      SELECT
+        o.id,
+        o.status,
+        o.stock_applied_at AS "stockAppliedAt",
+        o.store_id AS "storeId",
+        s.channel
+      FROM orders o
+      INNER JOIN stores s ON s.id = o.store_id AND s.owner_id = o.owner_id
+      WHERE o.id = CAST(${input.orderId} AS uuid)
+        AND o.owner_id = CAST(${input.ownerId} AS uuid)
+      LIMIT 1
+      FOR UPDATE OF o
+    `;
 
     if (!order) {
       throw new ClaimAbort({
@@ -117,54 +116,47 @@ export async function claimOrderStock(input: {
       });
     }
 
-    const lines = await tx
-      .select({
-        id: orderItems.id,
-        productId: orderItems.productId,
-        externalItemId: orderItems.externalItemId,
-        title: orderItems.title,
-        quantity: orderItems.quantity,
-        unitCostCents: orderItems.unitCostCents,
-      })
-      .from(orderItems)
-      .where(and(eq(orderItems.orderId, order.id), eq(orderItems.ownerId, input.ownerId)));
+    const lines = await tx.orderItem.findMany({
+      where: { orderId: order.id, ownerId: input.ownerId },
+      select: {
+        id: true,
+        productId: true,
+        externalItemId: true,
+        title: true,
+        quantity: true,
+        unitCostCents: true,
+      },
+    });
 
     // Resolve unmapped lines via listing (store + external item) inside the same claim.
     const unmapped = lines.filter((line) => !line.productId);
     for (const line of unmapped) {
-      const [listing] = await tx
-        .select({
-          productId: productListings.productId,
-          costPriceCents: products.costPriceCents,
+      const listing = await tx.productListing.findFirst({
+        where: {
+          ownerId: input.ownerId,
+          storeId: order.storeId,
+          externalItemId: line.externalItemId,
+        },
+        select: { productId: true },
+      });
+      const product = listing
+        ? await tx.product.findFirst({
+          where: { id: listing.productId, ownerId: input.ownerId },
+          select: { costPriceCents: true },
         })
-        .from(productListings)
-        .innerJoin(
-          products,
-          and(
-            eq(products.id, productListings.productId),
-            eq(products.ownerId, productListings.ownerId),
-          ),
-        )
-        .where(
-          and(
-            eq(productListings.ownerId, input.ownerId),
-            eq(productListings.storeId, order.storeId),
-            eq(productListings.externalItemId, line.externalItemId),
-          ),
-        )
-        .limit(1);
+        : null;
 
-      if (!listing) continue;
+      if (!listing || !product) continue;
 
-      await tx
-        .update(orderItems)
-        .set({
+      await tx.orderItem.update({
+        where: { id: line.id },
+        data: {
           productId: listing.productId,
-          unitCostCents: line.unitCostCents ?? listing.costPriceCents,
-        })
-        .where(eq(orderItems.id, line.id));
+          unitCostCents: line.unitCostCents ?? product.costPriceCents,
+        },
+      });
+      line.unitCostCents = line.unitCostCents ?? product.costPriceCents;
       line.productId = listing.productId;
-      line.unitCostCents = line.unitCostCents ?? listing.costPriceCents;
     }
 
     const stillUnmapped = lines.filter((line) => !line.productId);
@@ -187,16 +179,15 @@ export async function claimOrderStock(input: {
     // Snapshot historical unit cost when still missing (preserves T14 history).
     for (const line of lines) {
       if (line.unitCostCents != null || !line.productId) continue;
-      const [product] = await tx
-        .select({ costPriceCents: products.costPriceCents })
-        .from(products)
-        .where(and(eq(products.id, line.productId), eq(products.ownerId, input.ownerId)))
-        .limit(1);
+      const product = await tx.product.findFirst({
+        where: { id: line.productId, ownerId: input.ownerId },
+        select: { costPriceCents: true },
+      });
       if (!product) continue;
-      await tx
-        .update(orderItems)
-        .set({ unitCostCents: product.costPriceCents })
-        .where(eq(orderItems.id, line.id));
+      await tx.orderItem.update({
+        where: { id: line.id },
+        data: { unitCostCents: product.costPriceCents },
+      });
       line.unitCostCents = product.costPriceCents;
     }
 
@@ -208,27 +199,20 @@ export async function claimOrderStock(input: {
 
     const decremented: StockClaimSuccess["decremented"] = [];
     for (const [productId, quantity] of combined) {
-      const [updated] = await tx
-        .update(products)
-        .set({
-          stock: sql`${products.stock} - ${quantity}`,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(products.id, productId),
-            eq(products.ownerId, input.ownerId),
-            sql`${products.stock} >= ${quantity}`,
-          ),
-        )
-        .returning({ id: products.id, stock: products.stock });
+      const [updated] = await tx.$queryRaw<Array<{ id: string; stock: number }>>`
+        UPDATE products
+        SET stock = stock - ${quantity}, updated_at = now()
+        WHERE id = CAST(${productId} AS uuid)
+          AND owner_id = CAST(${input.ownerId} AS uuid)
+          AND stock >= ${quantity}
+        RETURNING id, stock
+      `;
 
       if (!updated) {
-        const [current] = await tx
-          .select({ stock: products.stock, title: products.title, sku: products.sku })
-          .from(products)
-          .where(and(eq(products.id, productId), eq(products.ownerId, input.ownerId)))
-          .limit(1);
+        const current = await tx.product.findFirst({
+          where: { id: productId, ownerId: input.ownerId },
+          select: { stock: true, title: true, sku: true },
+        });
         throw new ClaimAbort({
           ok: false,
           code: "ESTOQUE_INSUFICIENTE" as const,
@@ -251,17 +235,14 @@ export async function claimOrderStock(input: {
     }
 
     const appliedAt = new Date();
-    const [claimedOrder] = await tx
-      .update(orders)
-      .set({ stockAppliedAt: appliedAt, updatedAt: appliedAt })
-      .where(
-        and(
-          eq(orders.id, order.id),
-          eq(orders.ownerId, input.ownerId),
-          sql`${orders.stockAppliedAt} IS NULL`,
-        ),
-      )
-      .returning({ id: orders.id, stockAppliedAt: orders.stockAppliedAt });
+    const [claimedOrder] = await tx.$queryRaw<Array<{ id: string; stockAppliedAt: Date | null }>>`
+      UPDATE orders
+      SET stock_applied_at = ${appliedAt}, updated_at = ${appliedAt}
+      WHERE id = CAST(${order.id} AS uuid)
+        AND owner_id = CAST(${input.ownerId} AS uuid)
+        AND stock_applied_at IS NULL
+      RETURNING id, stock_applied_at AS "stockAppliedAt"
+    `;
 
     if (!claimedOrder?.stockAppliedAt) {
       throw new ClaimAbort({
@@ -274,50 +255,51 @@ export async function claimOrderStock(input: {
     // Queue absolute desired qty on OTHER linked channels (not the sold store).
     const pending: PendingSync[] = [];
     for (const entry of decremented) {
-      const listings = await tx
-        .select({
-          id: productListings.id,
-          storeId: productListings.storeId,
-          externalItemId: productListings.externalItemId,
-          publicationMetadata: productListings.publicationMetadata,
-          stockSyncVersion: productListings.stockSyncVersion,
-          channel: stores.channel,
-        })
-        .from(productListings)
-        .innerJoin(
-          stores,
-          and(eq(stores.id, productListings.storeId), eq(stores.ownerId, productListings.ownerId)),
-        )
-        .where(
-          and(
-            eq(productListings.ownerId, input.ownerId),
-            eq(productListings.productId, entry.productId),
-            ne(productListings.storeId, order.storeId),
-            sql`${productListings.externalItemId} IS NOT NULL`,
-          ),
-        );
+      const listings = await tx.productListing.findMany({
+        where: {
+          ownerId: input.ownerId,
+          productId: entry.productId,
+          storeId: { not: order.storeId },
+          externalItemId: { not: null },
+        },
+        select: {
+          id: true,
+          storeId: true,
+          externalItemId: true,
+          publicationMetadata: true,
+          stockSyncVersion: true,
+        },
+      });
+      const listingStores = listings.length === 0
+        ? []
+        : await tx.store.findMany({
+          where: { ownerId: input.ownerId, id: { in: listings.map((listing) => listing.storeId) } },
+          select: { id: true, channel: true },
+        });
+      const channelByStore = new Map(listingStores.map((store) => [store.id, store.channel]));
 
       for (const listing of listings) {
         if (!listing.externalItemId) continue;
+        const channel = channelByStore.get(listing.storeId);
+        if (!channel) continue;
         const nextVersion = listing.stockSyncVersion + 1;
-        await tx
-          .update(productListings)
-          .set({
+        await tx.productListing.update({
+          where: { id: listing.id },
+          data: {
             stockSyncDesiredQuantity: entry.stockAfter,
             stockSyncVersion: nextVersion,
             stockSyncStatus: "pending",
             stockSyncError: null,
-            updatedAt: new Date(),
-          })
-          .where(eq(productListings.id, listing.id));
+          },
+        });
 
         pending.push({
           listingId: listing.id,
           storeId: listing.storeId,
           productId: entry.productId,
-          channel: listing.channel,
+          channel,
           externalItemId: listing.externalItemId,
-          publicationMetadata: listing.publicationMetadata ?? {},
+          publicationMetadata: jsonObject(listing.publicationMetadata),
           desiredQuantity: entry.stockAfter,
           version: nextVersion,
         });
@@ -382,30 +364,18 @@ export async function retryListingStockSync(input: {
   | { ok: true; status: "synced" | "skipped" | "pending" | "error" }
   | { ok: false; code: string; message: string }
 > {
-  const [row] = await getDb()
-    .select({
-      id: productListings.id,
-      storeId: productListings.storeId,
-      productId: productListings.productId,
-      externalItemId: productListings.externalItemId,
-      publicationMetadata: productListings.publicationMetadata,
-      stockSyncVersion: productListings.stockSyncVersion,
-      channel: stores.channel,
-      stock: products.stock,
-    })
-    .from(productListings)
-    .innerJoin(
-      stores,
-      and(eq(stores.id, productListings.storeId), eq(stores.ownerId, productListings.ownerId)),
-    )
-    .innerJoin(
-      products,
-      and(eq(products.id, productListings.productId), eq(products.ownerId, productListings.ownerId)),
-    )
-    .where(and(eq(productListings.id, input.listingId), eq(productListings.ownerId, input.ownerId)))
-    .limit(1);
+  const db = getDb();
+  const listing = await db.productListing.findFirst({
+    where: { id: input.listingId, ownerId: input.ownerId },
+  });
+  const store = listing
+    ? await db.store.findFirst({ where: { id: listing.storeId, ownerId: input.ownerId } })
+    : null;
+  const product = listing
+    ? await db.product.findFirst({ where: { id: listing.productId, ownerId: input.ownerId } })
+    : null;
 
-  if (!row?.externalItemId) {
+  if (!listing?.externalItemId || !store || !product) {
     return {
       ok: false,
       code: "ANUNCIO_NAO_ENCONTRADO",
@@ -413,26 +383,25 @@ export async function retryListingStockSync(input: {
     };
   }
 
-  const nextVersion = row.stockSyncVersion + 1;
-  await getDb()
-    .update(productListings)
-    .set({
-      stockSyncDesiredQuantity: row.stock,
+  const nextVersion = listing.stockSyncVersion + 1;
+  await db.productListing.update({
+    where: { id: listing.id },
+    data: {
+      stockSyncDesiredQuantity: product.stock,
       stockSyncVersion: nextVersion,
       stockSyncStatus: "pending",
       stockSyncError: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(productListings.id, row.id));
+    },
+  });
 
   const outcome = await pushListingStock(input.ownerId, {
-    listingId: row.id,
-    storeId: row.storeId,
-    productId: row.productId,
-    channel: row.channel,
-    externalItemId: row.externalItemId,
-    publicationMetadata: row.publicationMetadata ?? {},
-    desiredQuantity: row.stock,
+    listingId: listing.id,
+    storeId: listing.storeId,
+    productId: listing.productId,
+    channel: store.channel,
+    externalItemId: listing.externalItemId,
+    publicationMetadata: jsonObject(listing.publicationMetadata),
+    desiredQuantity: product.stock,
     version: nextVersion,
   });
 
@@ -440,46 +409,42 @@ export async function retryListingStockSync(input: {
 }
 
 async function loadPendingSyncTargets(ownerId: string): Promise<PendingSync[]> {
-  const rows = await getDb()
-    .select({
-      id: productListings.id,
-      storeId: productListings.storeId,
-      productId: productListings.productId,
-      externalItemId: productListings.externalItemId,
-      publicationMetadata: productListings.publicationMetadata,
-      stockSyncVersion: productListings.stockSyncVersion,
-      stockSyncDesiredQuantity: productListings.stockSyncDesiredQuantity,
-      channel: stores.channel,
-      stock: products.stock,
-    })
-    .from(productListings)
-    .innerJoin(
-      stores,
-      and(eq(stores.id, productListings.storeId), eq(stores.ownerId, productListings.ownerId)),
-    )
-    .innerJoin(
-      products,
-      and(eq(products.id, productListings.productId), eq(products.ownerId, productListings.ownerId)),
-    )
-    .where(
-      and(
-        eq(productListings.ownerId, ownerId),
-        inArray(productListings.stockSyncStatus, ["pending", "error"]),
-        sql`${productListings.externalItemId} IS NOT NULL`,
-      ),
-    );
+  const db = getDb();
+  const rows = await db.productListing.findMany({
+    where: {
+      ownerId,
+      stockSyncStatus: { in: ["pending", "error"] },
+      externalItemId: { not: null },
+    },
+  });
+  if (rows.length === 0) return [];
+
+  const [stores, products] = await Promise.all([
+    db.store.findMany({
+      where: { ownerId, id: { in: [...new Set(rows.map((row) => row.storeId))] } },
+      select: { id: true, channel: true },
+    }),
+    db.product.findMany({
+      where: { ownerId, id: { in: [...new Set(rows.map((row) => row.productId))] } },
+      select: { id: true, stock: true },
+    }),
+  ]);
+  const channelByStore = new Map(stores.map((store) => [store.id, store.channel]));
+  const stockByProduct = new Map(products.map((product) => [product.id, product.stock]));
 
   return rows.flatMap((row) => {
-    if (!row.externalItemId) return [];
+    const channel = channelByStore.get(row.storeId);
+    const stock = stockByProduct.get(row.productId);
+    if (!row.externalItemId || !channel || stock === undefined) return [];
     return [{
       listingId: row.id,
       storeId: row.storeId,
       productId: row.productId,
-      channel: row.channel,
+      channel,
       externalItemId: row.externalItemId,
-      publicationMetadata: row.publicationMetadata ?? {},
+      publicationMetadata: jsonObject(row.publicationMetadata),
       // Always prefer the live product stock over a stale desired snapshot.
-      desiredQuantity: row.stock,
+      desiredQuantity: stock,
       version: row.stockSyncVersion,
     }];
   });
@@ -555,23 +520,16 @@ async function pushListingStock(
     return "error";
   }
 
-  const [updated] = await getDb()
-    .update(productListings)
-    .set({
+  const updated = await getDb().productListing.updateMany({
+    where: { id: target.listingId, stockSyncVersion: target.version },
+    data: {
       stockSyncStatus: "synced",
       stockSyncDesiredQuantity: target.desiredQuantity,
       stockSyncError: null,
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(productListings.id, target.listingId),
-        eq(productListings.stockSyncVersion, target.version),
-      ),
-    )
-    .returning({ id: productListings.id });
+    },
+  });
 
-  if (!updated) {
+  if (updated.count === 0) {
     // A newer version was queued; ignore this completion so a stale higher qty cannot win.
     return "stale";
   }
@@ -601,17 +559,11 @@ async function markListingSyncError(
   code: string,
   message: string,
 ) {
-  await getDb()
-    .update(productListings)
-    .set({
+  await getDb().productListing.updateMany({
+    where: { id: listingId, stockSyncVersion: version },
+    data: {
       stockSyncStatus: "error",
       stockSyncError: `${code}: ${message}`.slice(0, 500),
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(productListings.id, listingId),
-        eq(productListings.stockSyncVersion, version),
-      ),
-    );
+    },
+  });
 }

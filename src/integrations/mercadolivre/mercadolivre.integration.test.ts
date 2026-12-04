@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import type { MlHttpRequest, MlHttpResponse } from "@/integrations/mercadolivre/http";
 import { processMercadoLivreNotification } from "@/integrations/mercadolivre/webhook";
 import { saveMarketplaceCredentials } from "@/services/marketplace-credentials";
@@ -29,12 +29,12 @@ function jsonResponse(status: number, body: unknown): MlHttpResponse {
 async function seedUser() {
   const ownerId = randomUUID();
   const sessionId = randomUUID();
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO users (id, name, email, password_hash)
      VALUES ($1, 'Vendedor ML', $2, 'hash')`,
     [ownerId, `${ownerId}${emailSuffix}`],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO sessions (id, owner_id, token_hash, expires_at)
      VALUES ($1, $2, $3, now() + interval '1 day')`,
     [sessionId, ownerId, randomBytes(16).toString("hex")],
@@ -52,35 +52,35 @@ describe.skipIf(!databaseUrl)("Mercado Livre DB-backed flows", () => {
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM order_items WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM orders WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sync_logs WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM oauth_states WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM marketplace_credentials WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM stores WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM sessions WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
+    await getPool().query(`DELETE FROM users WHERE email LIKE $1`, ["%" + emailSuffix]);
   });
 
   afterAll(() => {
@@ -129,7 +129,7 @@ describe.skipIf(!databaseUrl)("Mercado Livre DB-backed flows", () => {
   it("serializes refresh token rotation with DB lock under concurrency", async () => {
     const { ownerId } = await seedUser();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'mercado_livre', 'Loja', '99', 'connected')`,
       [storeId, ownerId],
@@ -189,7 +189,7 @@ describe.skipIf(!databaseUrl)("Mercado Livre DB-backed flows", () => {
   it("upserts orders idempotently by store + external id preserving metadata", async () => {
     const { ownerId } = await seedUser();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'mercado_livre', 'Loja', '99', 'connected')`,
       [storeId, ownerId],
@@ -230,7 +230,7 @@ describe.skipIf(!databaseUrl)("Mercado Livre DB-backed flows", () => {
     expect(second.created).toBe(false);
     expect(second.orderId).toBe(first.orderId);
 
-    const rows = await getDb().$client.query(
+    const rows = await getPool().query(
       `SELECT status, metadata, freight_cents, provider_created_at IS NOT NULL AS has_provider_created
        FROM orders WHERE id = $1`,
       [first.orderId],
@@ -240,7 +240,7 @@ describe.skipIf(!databaseUrl)("Mercado Livre DB-backed flows", () => {
     expect(rows.rows[0].has_provider_created).toBe(true);
     expect(rows.rows[0].metadata.shipmentIds).toEqual(["ship-1", "ship-2"]);
 
-    const items = await getDb().$client.query(
+    const items = await getPool().query(
       `SELECT count(*)::int AS count FROM order_items WHERE order_id = $1`,
       [first.orderId],
     );
@@ -250,7 +250,7 @@ describe.skipIf(!databaseUrl)("Mercado Livre DB-backed flows", () => {
   it("webhook validates notification, fetches canonical order and upserts", async () => {
     const { ownerId } = await seedUser();
     const storeId = randomUUID();
-    await getDb().$client.query(
+    await getPool().query(
       `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status)
        VALUES ($1, $2, 'mercado_livre', 'Loja', '99', 'connected')`,
       [storeId, ownerId],

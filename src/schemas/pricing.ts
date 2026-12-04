@@ -8,7 +8,7 @@ import {
   rateBpsSchema,
 } from "@/schemas/fee-rules";
 
-type TaxRegime = (typeof import("@/db/schema").taxRegime.enumValues)[number];
+type TaxRegime = "MEI" | "SIMPLES_NACIONAL";
 
 const taxRegimeSchema = z.enum({
   MEI: "MEI",

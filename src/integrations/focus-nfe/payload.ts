@@ -1,5 +1,5 @@
 import { normalizeCnpj, isValidCnpj } from "@/lib/cnpj";
-import type { FiscalAddress } from "@/db/schema";
+import type { FiscalAddress } from "@/db/types";
 
 export type EmitItemInput = {
   description: string;

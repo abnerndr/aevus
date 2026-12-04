@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 
-import { getDb } from "@/db/client";
+import { getPool } from "@/db/client";
 import { sessionIdentityHeader } from "@/lib/auth/session-identity";
 import { claimOrderStock } from "@/services/order-stock";
 import { upsertNormalizedOrder } from "@/services/orders";
@@ -67,18 +67,18 @@ async function seedCatalog(ownerId: string, stock = 10) {
   const listingMl = randomUUID();
   const listingShopee = randomUUID();
 
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO products (id, owner_id, sku, title, cost_price_cents, base_price_cents, stock)
      VALUES ($1, $2, $3, 'Camiseta', 2500, 7990, $4)`,
     [productId, ownerId, `SKU-${randomUUID().slice(0, 8)}`, stock],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO stores (id, owner_id, channel, shop_name, external_shop_id, status) VALUES
       ($1, $3, 'mercado_livre', 'Loja ML', 'ml-1', 'connected'),
       ($2, $3, 'shopee', 'Loja Shopee', 'sp-1', 'connected')`,
     [storeMl, storeShopee, ownerId],
   );
-  await getDb().$client.query(
+  await getPool().query(
     `INSERT INTO product_listings
       (id, owner_id, product_id, store_id, external_item_id, listing_type, sale_price_cents, sync_status)
      VALUES
@@ -98,19 +98,19 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
   });
 
   afterEach(async () => {
-    await getDb().$client.query(
+    await getPool().query(
       `DELETE FROM order_items
        WHERE owner_id IN (SELECT id FROM users WHERE email LIKE $1)`,
       ["%" + emailSuffix],
     );
-    await getDb().$client.query(
+    await getPool().query(
       "DELETE FROM users WHERE email LIKE $1",
       ["%" + emailSuffix],
     );
   });
 
   afterAll(async () => {
-    await getDb().$client.end();
+    await getPool().end();
     vi.unstubAllEnvs();
   });
 
@@ -189,14 +189,14 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
     expect(loses).toHaveLength(1);
     expect(loses[0]).toMatchObject({ code: "ESTOQUE_JA_APLICADO" });
 
-    const stock = await getDb().$client.query(
+    const stock = await getPool().query(
       "SELECT stock, stock_applied_at IS NOT NULL AS applied FROM products p JOIN orders o ON o.owner_id = p.owner_id WHERE p.id = $1 AND o.id = $2",
       [productId, orderId],
     );
     expect(stock.rows[0].stock).toBe(3);
     expect(stock.rows[0].applied).toBe(true);
 
-    const shopeeListing = await getDb().$client.query(
+    const shopeeListing = await getPool().query(
       `SELECT stock_sync_status, stock_sync_desired_quantity, stock_sync_version, stock_sync_error
        FROM product_listings WHERE owner_id = $1 AND external_item_id = 'SHOPEE-ITEM'`,
       [auth.ownerId],
@@ -209,7 +209,7 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
       expect(String(shopeeListing.rows[0].stock_sync_error)).toMatch(/CREDENCIAIS|credenciais/i);
     }
 
-    const soldListing = await getDb().$client.query(
+    const soldListing = await getPool().query(
       `SELECT stock_sync_status, stock_sync_version
        FROM product_listings WHERE owner_id = $1 AND external_item_id = 'MLB-ITEM'`,
       [auth.ownerId],
@@ -270,13 +270,13 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
     expect(outcomes.filter((r) => r.ok)).toHaveLength(1);
     expect(outcomes.filter((r) => !r.ok && r.code === "ESTOQUE_INSUFICIENTE")).toHaveLength(1);
 
-    const stock = await getDb().$client.query(
+    const stock = await getPool().query(
       "SELECT stock FROM products WHERE id = $1",
       [productId],
     );
     expect(stock.rows[0].stock).toBe(1);
 
-    const applied = await getDb().$client.query(
+    const applied = await getPool().query(
       "SELECT id, stock_applied_at IS NOT NULL AS applied FROM orders WHERE id = ANY($1::uuid[]) ORDER BY external_order_id",
       [[first.orderId, second.orderId]],
     );
@@ -344,7 +344,7 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
     expect(unmappedClaim.ok).toBe(false);
     if (!unmappedClaim.ok) expect(unmappedClaim.code).toBe("ITENS_SEM_MAPEAMENTO");
 
-    const flags = await getDb().$client.query(
+    const flags = await getPool().query(
       "SELECT stock_applied_at FROM orders WHERE id = ANY($1::uuid[])",
       [[unpaid.orderId, unmapped.orderId]],
     );
@@ -355,7 +355,7 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
     const auth = await account();
     const { listingShopee, productId } = await seedCatalog(auth.ownerId, 8);
 
-    await getDb().$client.query(
+    await getPool().query(
       `UPDATE product_listings
        SET stock_sync_status = 'pending',
            stock_sync_desired_quantity = 8,
@@ -365,7 +365,7 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
     );
 
     // Newer concurrent update with lower desired qty (sale happened).
-    await getDb().$client.query(
+    await getPool().query(
       `UPDATE product_listings
        SET stock_sync_status = 'pending',
            stock_sync_desired_quantity = 5,
@@ -373,13 +373,13 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
        WHERE id = $1`,
       [listingShopee],
     );
-    await getDb().$client.query(
+    await getPool().query(
       "UPDATE products SET stock = 5 WHERE id = $1",
       [productId],
     );
 
     // Simulate completion of the OLD version=1 call with stale qty 8.
-    const stale = await getDb().$client.query(
+    const stale = await getPool().query(
       `UPDATE product_listings
        SET stock_sync_status = 'synced',
            stock_sync_desired_quantity = 8,
@@ -390,7 +390,7 @@ describe.skipIf(!databaseUrl)("orders panel + stock claim in PostgreSQL", () => 
     );
     expect(stale.rowCount).toBe(0);
 
-    const current = await getDb().$client.query(
+    const current = await getPool().query(
       `SELECT stock_sync_status, stock_sync_desired_quantity, stock_sync_version
        FROM product_listings WHERE id = $1`,
       [listingShopee],
