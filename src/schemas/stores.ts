@@ -35,6 +35,12 @@ export const channelIntegrationSchema = z.object({
     prerequisites: z.array(z.string()),
     permissions: z.array(z.string()),
     steps: z.array(z.object({ title: z.string(), detail: z.string() })),
+    officialLinks: z.array(
+      z.object({
+        label: z.string(),
+        url: z.string().url(),
+      }),
+    ),
     docsPath: z.string(),
   }),
 });

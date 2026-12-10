@@ -1,6 +1,6 @@
 # Mercado Livre
 
-Guia compartilhado com o modal **Guia passo a passo** em `/integracoes` (Minhas Lojas).
+Guia compartilhado com o modal **Guia passo a passo** em `/integracoes`.
 
 ## Escopo desta versão
 
@@ -16,39 +16,45 @@ Guia compartilhado com o modal **Guia passo a passo** em `/integracoes` (Minhas 
 | Ambiente | O que valida | Credenciais ML |
 | --- | --- | --- |
 | Local (CI/dev) | Contratos HTTP com transport mockado, OAuth state, refresh concorrente, webhook allowlist, upsert de pedidos | **Não** usa `ML_APP_ID` real; fixtures/mocks |
-| Homologação ao vivo | Autorização real, primeiro anúncio e webhook em conta de teste ML | App real + callback público HTTPS |
+| Homologação ao vivo | Autorização real, primeiro anúncio e webhook em conta de teste ML | App da plataforma + callback público HTTPS |
 
 Esta entrega cobre os testes locais. Homologação ao vivo depende de `ML_APP_ID` / `ML_CLIENT_SECRET` e URL pública — não afirmar sucesso de homologação sem essas provas.
 
-## Pré-requisitos
+## Operador da plataforma (uma vez)
 
-1. Conta vendedor ativa no Mercado Livre Brasil (MLB).
-2. Aplicativo criado em [Mercado Livre Developers](https://partners.mercadolivre.com.br/).
-3. Variáveis no servidor (nunca no navegador):
+1. Crie **um** aplicativo em [Mercado Livre Developers / Partners](https://partners.mercadolivre.com.br/).
+2. Defina no servidor (Dokploy / `.env`), nunca no navegador:
    - `ML_APP_ID`
    - `ML_CLIENT_SECRET`
-   - `APP_URL` (origem pública sem path; o callback será `{APP_URL}/api/integracoes/mercado_livre/callback`)
-4. Opcional: `ML_ALLOW_INVOICE_UPLOAD=true` apenas quando for enviar XML autorizado de produção.
-5. Webhook de notificações apontando para `{APP_URL}/api/webhooks/mercado-livre` (tópico `orders_v2`).
+   - `APP_URL` (callback = `{APP_URL}/api/integracoes/mercado_livre/callback`)
+3. Configure o webhook `{APP_URL}/api/webhooks/mercado-livre` para `orders_v2`.
+4. Opcional: `ML_ALLOW_INVOICE_UPLOAD=true` apenas com XML autorizado de produção.
 
-## Permissões do aplicativo
+Documentação oficial: [autenticação e autorização](https://developers.mercadolivre.com.br/pt_br/autenticacao-e-autorizacao), [notificações](https://developers.mercadolivre.com.br/pt_br/notificacoes).
+
+## Vendedor (no painel)
+
+### Pré-requisitos
+
+1. Conta vendedor ativa no Mercado Livre Brasil (MLB).
+2. Permissão para autorizar o aplicativo Aevus na conta.
+3. App da plataforma já configurado pelo operador — **não** é necessário criar app nem colar secrets.
+
+### Permissões solicitadas
 
 - Leitura e escrita de anúncios e estoque.
 - Leitura de pedidos e envios (incluindo `shipment` ids).
 - Envio de XML de NF-e para shipments com `invoice_pending`.
 - Consulta de preços/comissões (`listing_prices`).
 
-## Passo a passo (primeiro anúncio)
+### Passo a passo
 
-1. **Crie o app** no portal de desenvolvedores e copie `APP_ID` / `CLIENT_SECRET` para o servidor.
-2. **Configure o redirect URI** exatamente como `{APP_URL}/api/integracoes/mercado_livre/callback`.
-3. **Configure o webhook** `{APP_URL}/api/webhooks/mercado-livre` para `orders_v2`.
-4. Em **Minhas Lojas**, abra o card Mercado Livre → **Conectar Loja**.
-5. Autorize no fluxo oficial do ML; o Aevus troca o `code`, criptografa tokens e marca a loja como **Conectada**.
-6. Use **Testar Conexão** para validar o token.
-7. Cadastre o produto no catálogo local (imagens em URL pública).
-8. Em **Editar produto**, use **Publicar no Mercado Livre**: informe categoria MLB, tipo (Clássico/Premium) e, se a conta for warehouse, o `store_id` do depósito.
-9. Confira o log em Minhas Lojas e o `external_item_id` no vínculo.
+1. Em **Integrações**, abra o card Mercado Livre → **Guia passo a passo** (links oficiais).
+2. Clique em **Conectar Loja** e autorize no fluxo oficial do ML.
+3. O Aevus troca o `code`, criptografa tokens e marca a loja como **Conectada**.
+4. Use **Testar Conexão**.
+5. Cadastre o produto no catálogo e, em **Editar produto**, **Publicar no Mercado Livre** (categoria MLB, Clássico/Premium; se warehouse, informe o `store_id` do depósito).
+6. Confira o log em Integrações e o `external_item_id` no vínculo.
 
 ## Segurança
 

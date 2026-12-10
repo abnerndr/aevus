@@ -66,6 +66,7 @@ export async function listChannelIntegrations(ownerId: string): Promise<ChannelI
         prerequisites: guide.prerequisites,
         permissions: guide.permissions,
         steps: guide.steps,
+        officialLinks: guide.officialLinks,
         docsPath: guide.docsPath,
       },
     };

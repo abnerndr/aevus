@@ -165,7 +165,7 @@ export function PublishShopee({
       <Alert>
         <AlertTitle>Shopee</AlertTitle>
         <AlertDescription>
-          Conecte uma loja Shopee em Minhas Lojas para consultar categorias/atributos e publicar.
+          Conecte uma loja Shopee em Integrações para consultar categorias/atributos e publicar.
           Sem loja conectada não há consulta autenticada na API.
         </AlertDescription>
       </Alert>

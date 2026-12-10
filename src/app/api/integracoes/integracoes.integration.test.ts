@@ -113,6 +113,8 @@ describe.skipIf(!databaseUrl)("integrations API in PostgreSQL", () => {
       expect(channel.statusLabel).toBe("Desconectado");
       expect(channel.store).toBeNull();
       expect(channel.guide.prerequisites.length).toBeGreaterThan(0);
+      expect(channel.guide.officialLinks.length).toBeGreaterThan(0);
+      expect(channel.guide.officialLinks[0].url).toMatch(/^https:\/\//);
       expect(channel).not.toHaveProperty("accessToken");
       expect(channel).not.toHaveProperty("refreshToken");
       expect(channel).not.toHaveProperty("extras");

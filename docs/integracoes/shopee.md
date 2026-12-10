@@ -1,6 +1,6 @@
 # Shopee
 
-Guia compartilhado com o modal **Guia passo a passo** em `/integracoes` (Minhas Lojas).
+Guia compartilhado com o modal **Guia passo a passo** em `/integracoes`.
 
 ## Escopo desta versão
 
@@ -9,28 +9,29 @@ Guia compartilhado com o modal **Guia passo a passo** em `/integracoes` (Minhas 
 - Tokens no topo da resposta com `expire_in` (segundos); refresh rotacionado e persistido atomicamente (`ensureFreshMarketplaceCredentials` com trava de linha).
 - Publicação via `v2.product.add_item` com `image.image_id_list` (IDs de upload — nunca URL crua), `seller_stock` (+ `location_id` quando aplicável), peso em **KG**, dimensões em **CM**, `condition=NEW` (BR) e `logistic_info` habilitada.
 - Sincronização de preço/estoque; importação paginada de pedidos preservando descontos, frete do comprador e `invoice_data` (campos mascarados permanecem desconhecidos).
-- Upload de NF-e: multipart XML + `order_sn` + `file_type=4`. O atraso de ~5 minutos pós-emissão (SERPRO) é da **T13** — este adapter **não** dorme na requisição.
+- Upload de NF-e: multipart XML + `order_sn` + `file_type=4`. O atraso de ~5 minutos pós-emissão (SERPRO) é tratado pelo worker de entrega — este adapter **não** dorme na requisição.
 
 ## Testes locais × homologação ao vivo
 
 | Ambiente | O que valida | Credenciais Shopee |
 | --- | --- | --- |
 | Local (CI/dev) | Assinatura HMAC com vetores fixos, contratos HTTP mockados, OAuth state, upsert de pedidos, SSRF em fetch de mídia | **Não** usa `SHOPEE_PARTNER_ID` real; fixtures/mocks |
-| Homologação ao vivo | Autorização real sandbox/produção, primeiro item e importação | App real + callback público HTTPS |
+| Homologação ao vivo | Autorização real sandbox/produção, primeiro item e importação | Partner app da plataforma + callback público HTTPS |
 
 Esta entrega cobre os testes locais. Homologação ao vivo depende de `SHOPEE_PARTNER_ID` / `SHOPEE_PARTNER_KEY` e URL pública — **não** afirmar sucesso de sandbox/produção sem essas provas.
 
-## Pré-requisitos (Brasil)
+## Operador da plataforma (uma vez)
 
-1. Conta vendedor Shopee Brasil com **CNPJ** e **Inscrição Estadual** ativos.
-2. Aplicativo criado em [Shopee Open Platform](https://open.shopee.com/).
-3. Variáveis no servidor (nunca no navegador):
+1. Crie **um** aplicativo em [Shopee Open Platform](https://open.shopee.com/).
+2. Defina no servidor:
    - `SHOPEE_PARTNER_ID`
    - `SHOPEE_PARTNER_KEY`
-   - `APP_URL` (origem pública; callback = `{APP_URL}/api/integracoes/shopee/callback`)
-   - Opcional: `SHOPEE_SANDBOX=true` para sandbox
-   - Opcional: `SHOPEE_ALLOW_INVOICE_UPLOAD=true` apenas com XML autorizado de produção
-4. Domínio de callback autorizado no console do app.
+   - `APP_URL` (callback = `{APP_URL}/api/integracoes/shopee/callback`)
+   - Opcional: `SHOPEE_SANDBOX=true`
+   - Opcional: `SHOPEE_ALLOW_INVOICE_UPLOAD=true` com XML de produção
+3. Autorize o domínio de callback no console do partner app.
+
+Guia oficial de autorização: [developer-guide/20](https://open.shopee.com/developer-guide/20).
 
 ## Sandbox vs Produção
 
@@ -40,22 +41,33 @@ Esta entrega cobre os testes locais. Homologação ao vivo depende de `SHOPEE_PA
 | API (padrão) | `https://openplatform.sandbox.test-stable.shopee.sg` | `https://partner.shopeemobile.com` (ou `openplatform.shopee.com.br`) |
 | Flag | `SHOPEE_SANDBOX=true` | omitir / `false` |
 
-## Passo a passo
+## Vendedor (no painel)
 
-1. **CNPJ/IE** — confirme a conta vendedor BR.
-2. **Crie o app** no Open Platform e copie `partner_id` / `partner_key` para o servidor.
-3. **Configure o redirect** exatamente como `{APP_URL}/api/integracoes/shopee/callback`.
-4. Em **Minhas Lojas**, abra o card Shopee → **Conectar Loja**.
-5. Autorize no fluxo oficial; o callback ecoa `state` e envia `code` + `shop_id`.
-6. O Aevus troca o código com assinatura pública, criptografa tokens e marca a loja **Conectada**.
-7. Use **Testar Conexão**.
-8. Em **Editar produto**, **Publicar na Shopee**: informe `category_id`, atributos obrigatórios e, se necessário, `location_id`.
-9. Use **Importar pedidos** no card da loja (paginação por cursor).
-10. Envio de NF-e (quando habilitado) usa multipart; aguarde a fila T13 para o intervalo SERPRO.
+### Pré-requisitos
+
+1. Conta vendedor Shopee Brasil com **CNPJ** e **Inscrição Estadual** ativos.
+2. Permissão para autorizar o app Aevus na loja.
+3. Partner app da plataforma já configurado — **não** cole `partner_id`/`partner_key` por loja.
+
+### Permissões solicitadas
+
+- Autorização de vendedor (`auth_type=seller`).
+- Produto e estoque (incluindo `seller_stock` e `location_id`).
+- Pedidos (`order_sn`, descontos, frete do comprador e `invoice_data`).
+- Upload de NF-e multipart (`file_type=4`) após propagação SERPRO.
+
+### Passo a passo
+
+1. Em **Integrações**, abra o card Shopee → **Guia passo a passo**.
+2. Clique em **Conectar Loja** e autorize no fluxo oficial.
+3. O callback ecoa `state` e envia `code` + `shop_id`; o Aevus criptografa tokens e marca **Conectada**.
+4. Use **Testar Conexão**.
+5. Em **Editar produto**, **Publicar na Shopee** (`category_id`, atributos, `location_id` se necessário).
+6. Use **Importar pedidos** no card da loja quando precisar sincronizar.
 
 ## Segurança
 
 - Fetch de imagens no servidor rejeita hosts privados/loopback/link-local, redirects inseguros e impõe limite de tamanho/tipo/prazo (SSRF).
 - Logs gravam resumos redigidos (sem tokens, XML completo ou documentos).
 - Erros do provedor com `error` não vazio ou `warning` de falha parcial **não** são tratados como sucesso, mesmo em HTTP 200.
-- Falhas de importação **não** respondem como sucesso.
+- Cotação de taxas: `SHOPEE_COTACAO_INDISPONIVEL` → use a regra configurada (fallback honesto).
