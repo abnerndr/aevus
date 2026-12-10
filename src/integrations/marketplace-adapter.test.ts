@@ -124,12 +124,18 @@ describe("MarketplaceAdapter contract", () => {
     expect(order.buyer?.taxId).toBeUndefined();
   });
 
-  it("exposes shared channel guides with prerequisites and permissions", () => {
+  it("exposes shared channel guides with prerequisites, permissions and official links", () => {
     for (const channel of marketplaceChannels) {
       const guide = getChannelGuide(channel);
       expect(guide.prerequisites.length).toBeGreaterThan(0);
       expect(guide.permissions.length).toBeGreaterThan(0);
       expect(guide.steps.length).toBeGreaterThan(0);
+      expect(guide.officialLinks.length).toBeGreaterThan(0);
+      for (const link of guide.officialLinks) {
+        expect(link.url).toMatch(/^https:\/\//);
+        expect(link.label.length).toBeGreaterThan(0);
+      }
+      expect(guide.prerequisites.some((item) => /plataforma|operador/i.test(item))).toBe(true);
       expect(guide.docsPath).toContain(channel === "mercado_livre" ? "mercado-livre" : channel.replace("_", "-"));
     }
   });

@@ -4,20 +4,34 @@
 
 1. No Dokploy, abra o projeto, crie um serviço **Compose** e escolha **Docker Compose** como tipo.
 2. Em **General**, selecione **GitHub** ou **Git**, conecte o repositório Aevus e informe a branch que contém a versão a publicar. Defina o **Compose Path** como `./docker-compose.dokploy.yml` e salve. [Exemplo oficial do Dokploy](https://docs.dokploy.com/docs/core/docker-compose/example)
-3. Em **Environment**, configure as variáveis abaixo. O Dokploy disponibiliza os valores para a interpolação no Compose e o arquivo repassa ao contêiner apenas as chaves usadas por cada serviço. [Configuração de ambiente no Dokploy](https://docs.dokploy.com/docs/core/docker-compose#environment)
+3. Em **Environment**, configure as variáveis da tabela abaixo. O Dokploy disponibiliza os valores para a interpolação no Compose e o arquivo repassa ao contêiner apenas as chaves usadas por cada serviço. [Configuração de ambiente no Dokploy](https://docs.dokploy.com/docs/core/docker-compose#environment)
 
-| Variável | Valor |
-| --- | --- |
-| `POSTGRES_PASSWORD` | Gere com `openssl rand -hex 32`. O Compose usa a senha para inicializar o banco `aevus` e montar a URL interna em `postgres:5432`. |
-| `APP_URL` | Origem canônica do app, por exemplo `https://aevus.seudominio.com.br`. Use o mesmo protocolo e host do domínio cadastrado. |
-| `CREDENTIAL_ENCRYPTION_KEY` | Gere uma vez com `openssl rand -base64 32`. Guarde essa chave junto ao plano de recuperação e preserve seu valor entre deploys. |
-| `ADMIN_EMAIL` | E-mail do administrador criado pelo seed. Obrigatório: o Compose não sobe sem esse valor. |
-| `ADMIN_PASSWORD` | Senha inicial desse administrador. Obrigatória. O seed não troca a senha se o e-mail já existir. |
-| `ADMIN_NAME` | Opcional. Sem valor, o nome fica `Administrador`. |
-| Variáveis de integração | Preencha as chaves do [modelo de ambiente](../.env.example) à medida que configurar os provedores. O valor inicial de `SHOPEE_API_BASE_URL` aponta para o sandbox. Use `FOCUS_NFE_ENVIRONMENT=homologacao` para testar a emissão fiscal. |
-| `FOCUS_NFE_MASTER_TOKEN` | Token administrativo Focus para cadastrar/atualizar emissores (`/empresas`). Não use para emitir NF-e. |
-| `FOCUS_NFE_WEBHOOK_SECRET` | Segredo do webhook `POST /api/webhooks/focus-nfe`. |
-| `INVOICE_DELIVERY_WORKER_SECRET` | Segredo do worker que processa envio da NF-e autorizada aos marketplaces (inclui atraso de 5 min da Shopee). |
+### Lista final de ENVs (só plataforma)
+
+Não existem variáveis por loja/tenant. Tokens OAuth das lojas, `shop_cipher`, certificado A1 e tokens Focus por CNPJ ficam no PostgreSQL, criptografados com `CREDENTIAL_ENCRYPTION_KEY`.
+
+| Variável | Obrigatória | Valor |
+| --- | --- | --- |
+| `POSTGRES_PASSWORD` | Sim | Gere com `openssl rand -hex 32`. O Compose usa a senha para o banco `aevus` e monta a URL interna em `postgres:5432`. |
+| `APP_URL` | Sim | Origem canônica, ex.: `https://aevus.seudominio.com.br`. Mesmo protocolo/host do domínio Dokploy (redirect OAuth e cookies). |
+| `CREDENTIAL_ENCRYPTION_KEY` | Sim | Uma vez com `openssl rand -base64 32`. Preserve entre deploys. |
+| `ADMIN_EMAIL` | Sim | E-mail do administrador criado pelo seed. |
+| `ADMIN_PASSWORD` | Sim | Senha inicial. O seed não troca se o e-mail já existir. |
+| `ADMIN_NAME` | Não | Padrão: `Administrador`. |
+| `ML_APP_ID` / `ML_CLIENT_SECRET` | Para ML | App único da plataforma no [Mercado Livre Partners](https://partners.mercadolivre.com.br/). Redirect: `{APP_URL}/api/integracoes/mercado_livre/callback`. |
+| `SHOPEE_PARTNER_ID` / `SHOPEE_PARTNER_KEY` | Para Shopee | Partner app único no [Open Platform](https://open.shopee.com/). Callback: `{APP_URL}/api/integracoes/shopee/callback`. |
+| `SHOPEE_SANDBOX` | Não | `true` só em sandbox. |
+| `SHOPEE_API_BASE_URL` | Não | Compose Dokploy inicia no sandbox se omitido; produção: `https://partner.shopeemobile.com`. |
+| `TIKTOK_SHOP_APP_KEY` / `TIKTOK_SHOP_APP_SECRET` / `TIKTOK_SHOP_SERVICE_ID` | Para TikTok | App SELLER no [Partner Center](https://partner.tiktokshop.com/). Callback: `{APP_URL}/api/integracoes/tiktok_shop/callback`. |
+| `FOCUS_NFE_MASTER_TOKEN` | Para NF-e | Token administrativo Focus (`/empresas`). Não emite NF-e. |
+| `FOCUS_NFE_TOKEN` | Não | Alias legado do master. |
+| `FOCUS_NFE_ENVIRONMENT` | Não | Padrão `homologacao`. |
+| `FOCUS_NFE_WEBHOOK_SECRET` | Para webhook Focus | Segredo de `POST /api/webhooks/focus-nfe`. |
+| `INVOICE_DELIVERY_WORKER_SECRET` | Para envio NF-e | Mesmo valor no `app` e no `invoice-delivery-worker`. |
+| `INVOICE_DELIVERY_POLL_MS` | Não | Padrão `30000`. |
+| `ML_ALLOW_INVOICE_UPLOAD` / `SHOPEE_ALLOW_INVOICE_UPLOAD` / `TIKTOK_SHOP_ALLOW_INVOICE_UPLOAD` | Não | Só com XML autorizado de produção. |
+
+Modelo completo comentado: [`.env.example`](../.env.example).
 
 Mantenha as implantações do mesmo ambiente no mesmo serviço Compose para preservar o volume nomeado `postgres_data`. Alterar `POSTGRES_PASSWORD` no Dokploy após inicializar o volume exige atualizar também a senha do usuário no PostgreSQL.
 
@@ -57,8 +71,10 @@ Não rode o seed à parte. Ele já cria o administrador de `ADMIN_EMAIL` e os qu
 
 Aplique novas migrations pelo mesmo serviço Dokploy e faça um backup lógico com `pg_dump` antes de alterar o schema em produção. Use o volume nomeado para persistência e siga as orientações de recuperação do Dokploy. Se o deploy falhar, confira os logs de `postgres` e `migrate`, corrija a causa e repita o deploy com o volume existente. [Guia de produção do Dokploy](https://docs.dokploy.com/docs/core/guides/production-hardening#6-database)
 
-O PostgreSQL tem armazenamento em volume e a aplicação escuta na porta interna `3000`. O Traefik recebe as conexões públicas em HTTP e HTTPS. Para verificar a configuração com Docker Compose fora do Dokploy, forneça os três valores obrigatórios em um arquivo de ambiente local e execute o comando abaixo.
+O PostgreSQL tem armazenamento em volume e a aplicação escuta na porta interna `3000`. O Traefik recebe as conexões públicas em HTTP e HTTPS. Para verificar a configuração com Docker Compose fora do Dokploy, forneça os valores obrigatórios em um arquivo de ambiente local e execute:
 
 ```bash
 docker compose --env-file .env.dokploy -f docker-compose.dokploy.yml config --quiet
 ```
+
+Serviços do `docker-compose.dokploy.yml`: `postgres`, `migrate`, `app`, `invoice-delivery-worker`. Dockerfile com targets `development`, `migration`, `build`/`production` e `worker`.

@@ -12,8 +12,8 @@ export default async function IntegracoesPage() {
   return (
     <div className="space-y-8">
       <PageHeading
-        title="Minhas Lojas"
-        description="Conecte Mercado Livre, Shopee e TikTok Shop, teste a autorização e acompanhe os guias de cada canal."
+        title="Integrações"
+        description="Bem-vindo: vincule suas lojas dentro da plataforma. OAuth do aplicativo é do Aevus; tokens de cada loja ficam criptografados na sua conta."
       />
       <IntegrationsPanel sessionId={sessionId} />
     </div>

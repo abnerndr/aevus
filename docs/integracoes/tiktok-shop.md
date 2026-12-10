@@ -1,6 +1,6 @@
 # TikTok Shop
 
-Guia compartilhado com o modal **Guia passo a passo** em `/integracoes` (Minhas Lojas).
+Guia compartilhado com o modal **Guia passo a passo** em `/integracoes`.
 
 ## Escopo desta versão
 
@@ -19,35 +19,46 @@ Guia compartilhado com o modal **Guia passo a passo** em `/integracoes` (Minhas 
 | Ambiente | O que valida | Credenciais TikTok |
 | --- | --- | --- |
 | Local (CI/dev) | Assinatura HMAC com vetores fixos, contratos HTTP mockados, OAuth state, upsert de pedidos | **Não** usa `TIKTOK_SHOP_APP_KEY` real; fixtures/mocks |
-| Homologação ao vivo | Autorização real Partner Center, primeiro produto e importação | App real + callback público HTTPS |
+| Homologação ao vivo | Autorização real Partner Center, primeiro produto e importação | App da plataforma + callback público HTTPS |
 
 Esta entrega cobre os testes locais. Homologação ao vivo depende de credenciais e URL pública — **não** afirmar sucesso de Partner Center sem essas provas.
 
-## Pré-requisitos (Brasil)
+## Operador da plataforma (uma vez)
 
-1. Loja TikTok Shop Brasil ativa.
-2. Serviço/app **SELLER** no [Partner Center](https://partner.tiktokshop.com/) (não use app de creator).
-3. Variáveis no servidor (nunca no navegador):
+1. Cadastre **um** serviço/app **SELLER** no [Partner Center](https://partner.tiktokshop.com/) (não use app de creator).
+2. Defina no servidor:
    - `TIKTOK_SHOP_APP_KEY`
    - `TIKTOK_SHOP_APP_SECRET`
    - `TIKTOK_SHOP_SERVICE_ID`
-   - `APP_URL` (origem pública; callback = `{APP_URL}/api/integracoes/tiktok_shop/callback`)
-   - Opcional: `TIKTOK_SHOP_ALLOW_INVOICE_UPLOAD=true` apenas com XML autorizado de produção
-4. Redirect URI autorizado no Partner Center exatamente igual ao callback do Aevus.
-5. Escopos mínimos: `seller.product.write`, leitura de categorias/atributos, inventário, `seller.order.info`, `seller.fulfillment.basic`.
+   - `APP_URL` (callback = `{APP_URL}/api/integracoes/tiktok_shop/callback`)
+   - Opcional: `TIKTOK_SHOP_ALLOW_INVOICE_UPLOAD=true` com XML de produção
+3. Autorize o redirect URI e escopos: `seller.product.write`, categorias/atributos, inventário, `seller.order.info`, `seller.fulfillment.basic`.
 
-## Passo a passo
+Documentação: [Open API](https://partner.tiktokshop.com/docv2/page/64f199ce296ef602e890ec79), [autorização do vendedor](https://partner.tiktokshop.com/docv2/page/650aa339f1933e02b46e2b9a).
 
-1. **Cadastre o app SELLER** no Partner Center e copie `app_key`, `app_secret` e `service_id` para o servidor.
-2. **Ative os escopos** de produto, estoque, pedidos e fulfillment (invoice).
-3. **Configure o callback** exatamente como `{APP_URL}/api/integracoes/tiktok_shop/callback`.
-4. Em **Minhas Lojas**, abra o card TikTok Shop → **Conectar Loja**.
-5. Autorize a loja no fluxo oficial (`service_id` + `state`); o callback devolve `code`.
-6. O Aevus troca com `grant_type=authorized_code`, obtém `shop_cipher` das lojas autorizadas, criptografa tokens e marca a loja **Conectada**.
-7. Use **Testar Conexão**.
-8. Em **Editar produto**, **Publicar no TikTok Shop**: categoria folha (v1), atributos, warehouse (não FBT).
-9. Use **Importar pedidos** no card da loja (paginação por `page_token` + janela de tempo).
-10. Envio de NF-e (quando habilitado) usa Base64 XML + `package_id`/`order_ids`; a fila T13 cuida do atraso pós-emissão.
+## Vendedor (no painel)
+
+### Pré-requisitos
+
+1. Loja TikTok Shop Brasil ativa.
+2. Acesso para autorizar o serviço SELLER da plataforma.
+3. App da plataforma já configurado — **não** configure `app_key`/`service_id` por loja.
+
+### Permissões solicitadas
+
+- Produto e categorias (v1 BR).
+- Inventário por warehouse (INCREMENTAL; nunca FBT).
+- Pedidos (`seller.order.info`).
+- Fulfillment / invoice XML (`seller.fulfillment.basic`).
+
+### Passo a passo
+
+1. Em **Integrações**, abra o card TikTok Shop → **Guia passo a passo**.
+2. Clique em **Conectar Loja** e autorize no Partner Center (`service_id` da plataforma).
+3. O Aevus troca com `grant_type=authorized_code`, obtém `shop_cipher`, criptografa tokens e marca **Conectada**.
+4. Use **Testar Conexão**.
+5. Em **Editar produto**, **Publicar no TikTok Shop** (categoria folha v1, atributos, warehouse não FBT).
+6. Use **Importar pedidos** no card quando precisar puxar o histórico recente.
 
 ## Segurança e falhas
 

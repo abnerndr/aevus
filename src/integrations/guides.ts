@@ -5,54 +5,80 @@ export type ChannelGuideStep = {
   detail: string;
 };
 
+export type ChannelOfficialLink = {
+  label: string;
+  url: string;
+};
+
 export type ChannelGuide = {
   channel: MarketplaceChannel;
   title: string;
   summary: string;
+  /** Pré-requisitos do vendedor (conta da loja), não do operador da plataforma. */
   prerequisites: string[];
   permissions: string[];
+  /** Passos no painel para vincular a loja via OAuth. */
   steps: ChannelGuideStep[];
+  officialLinks: ChannelOfficialLink[];
   docsPath: string;
 };
 
+/**
+ * Guias voltados ao vendedor multi-tenant.
+ * Credenciais do aplicativo (APP_ID, partner_key, etc.) são da plataforma e
+ * ficam só no ambiente do servidor — nunca por loja/tenant.
+ */
 export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
   mercado_livre: {
     channel: "mercado_livre",
     title: "Mercado Livre",
     summary:
-      "Autorize o aplicativo Aevus na sua conta vendedor para sincronizar anúncios, estoque, pedidos e notas fiscais.",
+      "Autorize a conta vendedor Mercado Livre Brasil no Aevus. Tokens da loja ficam criptografados no banco; o aplicativo OAuth é único da plataforma.",
     prerequisites: [
       "Conta vendedor ativa no Mercado Livre Brasil (MLB).",
-      "Aplicativo criado no portal de desenvolvedores com APP_ID e CLIENT_SECRET no servidor (ML_APP_ID / ML_CLIENT_SECRET).",
-      "Redirect URI exatamente igual a {APP_URL}/api/integracoes/mercado_livre/callback.",
-      "Webhook orders_v2 em {APP_URL}/api/webhooks/mercado-livre (homologação ao vivo).",
+      "Acesso para autorizar aplicativos na conta vendedor.",
+      "Operador da plataforma já configurou o app Aevus (redirect e webhook) — você não precisa criar app nem colar secrets.",
     ],
     permissions: [
       "Leitura e escrita de anúncios e estoque.",
       "Leitura de pedidos e envios (incluindo identificadores de shipment).",
-      "Envio de XML de NF-e para shipments com invoice_pending (produção; não use XML de homologação Focus).",
+      "Envio de XML de NF-e para shipments com invoice_pending (produção).",
       "Consulta de preços/comissões do anúncio (listing_prices).",
     ],
     steps: [
       {
-        title: "Crie o app e copie as credenciais",
+        title: "Confirme a conta vendedor",
         detail:
-          "No portal de desenvolvedores, registre o app, copie APP_ID e CLIENT_SECRET para o servidor e configure o redirect URI idêntico ao callback do Aevus.",
+          "Entre no Mercado Livre com a conta da loja que deseja vincular (MLB). Não use conta comprador.",
       },
       {
-        title: "Configure notificações",
+        title: "Abra o guia e os links oficiais",
         detail:
-          "Aponte o webhook para /api/webhooks/mercado-livre com o tópico orders_v2. Em testes locais usamos mocks; a homologação ao vivo exige URL pública HTTPS.",
+          "Revise permissões e o portal de desenvolvedores apenas se precisar entender o que o Aevus solicita. O app já é o da plataforma.",
       },
       {
         title: "Conectar Loja",
         detail:
-          "No card Mercado Livre, use Conectar Loja. O OAuth abre a autorização oficial com state de uso único (usuário, sessão, canal e expiração).",
+          "No card Mercado Livre, clique em Conectar Loja. O Aevus abre o OAuth oficial com state de uso único e redireciona de volta ao painel.",
       },
       {
-        title: "Conclua e teste",
+        title: "Autorize e teste",
         detail:
-          "Após autorizar, os tokens são criptografados e a loja fica Conectada. Use Testar Conexão; depois publique o primeiro anúncio em Editar produto.",
+          "Conceda as permissões na tela do Mercado Livre. Ao voltar, a loja fica Conectada com tokens criptografados. Use Testar Conexão e, em seguida, publique o primeiro anúncio em Editar produto.",
+      },
+    ],
+    officialLinks: [
+      {
+        label: "Mercado Livre Developers / Partners",
+        url: "https://partners.mercadolivre.com.br/",
+      },
+      {
+        label: "Documentação de autenticação (OAuth)",
+        url: "https://developers.mercadolivre.com.br/pt_br/autenticacao-e-autorizacao",
+      },
+      {
+        label: "Notificações (webhooks)",
+        url: "https://developers.mercadolivre.com.br/pt_br/notificacoes",
       },
     ],
     docsPath: "/docs/integracoes/mercado-livre.md",
@@ -61,39 +87,52 @@ export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
     channel: "shopee",
     title: "Shopee",
     summary:
-      "Conecte a loja Shopee Brasil para publicar itens, sincronizar estoque, importar pedidos e enviar NF-e.",
+      "Vincule a loja Shopee Brasil ao Aevus em um clique. Credenciais partner são da plataforma; tokens e shop_id da sua loja ficam criptografados por conta.",
     prerequisites: [
-      "CNPJ e Inscrição Estadual ativos no Brasil (conta vendedor Shopee BR).",
-      "App criado na Shopee Open Platform com partner_id e partner_key no servidor (SHOPEE_PARTNER_ID / SHOPEE_PARTNER_KEY).",
-      "Redirect URI exatamente igual a {APP_URL}/api/integracoes/shopee/callback (domínio autorizado no console).",
-      "Defina SHOPEE_SANDBOX=true apenas para o ambiente de testes; produção usa open.shopee.com.br/auth.",
+      "Conta vendedor Shopee Brasil com CNPJ e Inscrição Estadual ativos.",
+      "Permissão para autorizar o app Aevus na loja.",
+      "Operador da plataforma já cadastrou o partner app e o callback — você não configura partner_id/partner_key.",
     ],
     permissions: [
       "Autorização de vendedor (auth_type=seller).",
       "Produto e estoque (incluindo seller_stock e location_id).",
       "Pedidos (order_sn, descontos, frete do comprador e invoice_data).",
-      "Upload de NF-e multipart (file_type=4) após propagação SERPRO — atraso tratado na T13.",
+      "Upload de NF-e multipart (file_type=4) após propagação SERPRO.",
     ],
     steps: [
       {
-        title: "Reúna CNPJ/IE e crie o app",
+        title: "Confirme CNPJ/IE na Shopee",
         detail:
-          "Com CNPJ e Inscrição Estadual, crie o app no Open Platform (sandbox ou produção). Copie partner_id e partner_key só para o servidor.",
-      },
-      {
-        title: "Configure callback e ambiente",
-        detail:
-          "Autorize o domínio de callback. Produção: open.shopee.com.br/auth. Sandbox: open.sandbox.test-stable.shopee.com.br/auth com SHOPEE_SANDBOX=true.",
+          "A loja precisa estar apta a vender no Brasil com CNPJ e Inscrição Estadual válidos.",
       },
       {
         title: "Conectar Loja",
         detail:
-          "No card Shopee, use Conectar Loja. O fluxo ecoa o state; o callback devolve code + shop_id; tokens (expire_in) são trocados com assinatura pública HMAC.",
+          "No card Shopee, use Conectar Loja. O fluxo ecoa o state; o callback devolve code + shop_id.",
+      },
+      {
+        title: "Autorize no Open Platform",
+        detail:
+          "Na tela oficial da Shopee, autorize o aplicativo da plataforma Aevus para a sua loja.",
       },
       {
         title: "Teste, publique e importe",
         detail:
-          "Use Testar Conexão, publique em Editar produto (image_id via upload, KG/CM, condição NEW) e Importar pedidos no card da loja.",
+          "Use Testar Conexão, publique em Editar produto e Importar pedidos no card da loja quando precisar sincronizar o histórico recente.",
+      },
+    ],
+    officialLinks: [
+      {
+        label: "Shopee Open Platform",
+        url: "https://open.shopee.com/",
+      },
+      {
+        label: "Autorização do vendedor (Brasil)",
+        url: "https://open.shopee.com/developer-guide/20",
+      },
+      {
+        label: "Portal de autorização (produção BR)",
+        url: "https://open.shopee.com.br/auth",
       },
     ],
     docsPath: "/docs/integracoes/shopee.md",
@@ -102,12 +141,11 @@ export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
     channel: "tiktok_shop",
     title: "TikTok Shop",
     summary:
-      "Autorize o serviço vendedor TikTok Shop para produtos, estoque, pedidos e upload de NF-e no Brasil.",
+      "Autorize o serviço vendedor TikTok Shop da plataforma. shop_cipher e tokens da loja ficam no banco criptografados por tenant.",
     prerequisites: [
       "Loja TikTok Shop Brasil ativa.",
-      "Aplicativo/serviço SELLER no Partner Center (não use fluxo de creator).",
-      "TIKTOK_SHOP_APP_KEY, TIKTOK_SHOP_APP_SECRET e TIKTOK_SHOP_SERVICE_ID apenas no servidor.",
-      "Redirect URI exatamente igual a {APP_URL}/api/integracoes/tiktok_shop/callback.",
+      "Acesso de administrador/vendedor para autorizar o serviço SELLER.",
+      "Operador da plataforma já configurou app_key, app_secret e service_id — você só autoriza a loja.",
     ],
     permissions: [
       "seller.product.write e leitura de categorias/atributos (category_version v1 BR).",
@@ -117,24 +155,38 @@ export const channelGuides: Record<MarketplaceChannel, ChannelGuide> = {
     ],
     steps: [
       {
-        title: "Crie o app SELLER e ative escopos",
+        title: "Confirme a loja TikTok Shop BR",
         detail:
-          "No Partner Center, cadastre o serviço vendedor, copie app_key/app_secret/service_id e ative os escopos de produto, estoque, pedidos e fulfillment.",
-      },
-      {
-        title: "Configure o callback",
-        detail:
-          "Autorize o redirect exatamente como /api/integracoes/tiktok_shop/callback. A autorização usa service_id (não app_key de creator).",
+          "Use a conta da loja Brasil que deseja sincronizar (não fluxo de creator).",
       },
       {
         title: "Conectar Loja",
         detail:
-          "No card TikTok Shop, use Conectar Loja. O callback devolve code; a troca usa grant_type=authorized_code e persiste shop_cipher nos extras criptografados.",
+          "No card TikTok Shop, clique em Conectar Loja. A autorização usa o service_id da plataforma e state de uso único.",
+      },
+      {
+        title: "Autorize no Partner Center",
+        detail:
+          "Na tela oficial, conceda acesso ao serviço Aevus. O callback troca o code, obtém shop_cipher e persiste tokens criptografados.",
       },
       {
         title: "Teste, publique e importe",
         detail:
-          "Use Testar Conexão, publique em Editar produto (URI de imagem, warehouse, idempotency_key) e Importar pedidos no card da loja.",
+          "Use Testar Conexão, publique em Editar produto e Importar pedidos no card quando precisar puxar pedidos recentes.",
+      },
+    ],
+    officialLinks: [
+      {
+        label: "TikTok Shop Partner Center",
+        url: "https://partner.tiktokshop.com/",
+      },
+      {
+        label: "Documentação Open API",
+        url: "https://partner.tiktokshop.com/docv2/page/64f199ce296ef602e890ec79",
+      },
+      {
+        label: "Autorização do vendedor",
+        url: "https://partner.tiktokshop.com/docv2/page/650aa339f1933e02b46e2b9a",
       },
     ],
     docsPath: "/docs/integracoes/tiktok-shop.md",

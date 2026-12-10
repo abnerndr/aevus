@@ -138,7 +138,7 @@ export function PublishMercadoLivre({
       <Alert>
         <AlertTitle>Publicar no Mercado Livre</AlertTitle>
         <AlertDescription>
-          Conecte uma loja Mercado Livre em Minhas Lojas para consultar categorias/atributos e
+          Conecte uma loja Mercado Livre em Integrações para consultar categorias/atributos e
           publicar. Sem loja conectada não há consulta autenticada de atributos na API.
         </AlertDescription>
       </Alert>

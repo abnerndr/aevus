@@ -139,7 +139,7 @@ export function PublishTikTokShop({
       <Alert>
         <AlertTitle>TikTok Shop</AlertTitle>
         <AlertDescription>
-          Conecte uma loja TikTok Shop em Minhas Lojas para consultar categorias/atributos e
+          Conecte uma loja TikTok Shop em Integrações para consultar categorias/atributos e
           publicar. Sem loja conectada não há consulta autenticada na API.
         </AlertDescription>
       </Alert>
